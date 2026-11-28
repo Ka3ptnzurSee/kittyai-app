@@ -224,7 +224,7 @@ const CHAT_MODEL_OPTIONS: { key: string; label: string; deactivated?: boolean }[
   { key: "pro", label: "PRO" },
   { key: "flash", label: "FLASH" },
   // --goeran-options:start--
-  { key: "muse", label: "MUSE" },
+  { key: "inkling", label: "INKLING" },
   // --goeran-options:end--
   // Robotron-Modelle auch offline/ohne /api/models anbieten (Laptop-Tunnel :18444).
   // deactivated: hängen am Laptop-Tunnel → im UI als INAKTIV markiert, nicht wählbar.
@@ -1873,6 +1873,54 @@ export default function App() {
     if (!hatAntwort) abgleichGeprueftRef.current.delete(chatId);
   }
 
+  // Server-Stand-Abgleich für ALLE lokal bekannten Chats (26.11.2026).
+  //
+  // Befund: nach „App beendet und neu gestartet" holte nur der OFFENE Chat den aktuellen
+  // Stand — und auch der nur, wenn ein persistierter Stream-Anker existierte. Antworten,
+  // die während der Abwesenheit fertig wurden, tauchten erst beim manuellen Öffnen auf
+  // („nicht wie wenn ich nicht rausgegangen wäre"). Deshalb fragt die App beim Start und
+  // bei jeder Rückkehr in den Vordergrund leichtgewichtig (`POST /api/chat-updates`, nur
+  // Zeitstempel) nach dem Server-Stand und lädt genau die veralteten Chats nach.
+  const lastReconcileRef = useRef<number>(0);
+  async function reconcileFromServer(max = 4): Promise<void> {
+    const jetzt = Date.now();
+    if (jetzt - lastReconcileRef.current < 15000) return; // höchstens alle 15 s
+    const lokal = chatsRef.current.filter(
+      (c) => !c.readOnly && !c.remote && Array.isArray(c.messages) && c.messages.length > 0,
+    );
+    if (!lokal.length) return;
+    lastReconcileRef.current = jetzt;
+    try {
+      const base = serverUrl.replace(/\/+$/, "");
+      const res = await fetch(`${base}/api/chat-updates`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({ ids: lokal.slice(0, 200).map((c) => c.id) }),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const updates = (data && data.updates) || {};
+      const veraltet = lokal
+        .filter((c) => Number(updates[c.id] || 0) > (Number(c.updatedAt) || 0) + 1500)
+        .sort((a, b) => Number(updates[b.id] || 0) - Number(updates[a.id] || 0))
+        .slice(0, max);
+      for (const c of veraltet) {
+        if (abortControllersRef.current.has(c.id)) continue; // eigener Stream läuft
+        const angewendet = await reloadFromServer(c.id);
+        if (angewendet) continue;
+        // Nichts anwendbar: entweder der Turn läuft noch (dann live fortsetzen) oder
+        // der Server hat nichts Neues, was die Anzeige betrifft.
+        const state = await fetchTurnState(c.id);
+        if (state?.running) {
+          markBusy(c.id, true);
+          await resumeLiveTurn(c.id, { turnId: state.turnId });
+        }
+      }
+    } catch {
+      // offline → nächster Vordergrund versucht es erneut
+    }
+  }
+
   // Nach einem SERVER-NEUSTART ist die Fehlerblase ("Server neu gestartet") nicht das
   // Ende: der Server hat den Turn als rettbar gespeichert und schreibt die Teilantwort
   // (oder den Auto-Retry) in die Session-Datei — oft erst ein bis zwei Sekunden nach
@@ -2556,6 +2604,8 @@ export default function App() {
   useEffect(() => {
     if (!loadedRef.current || foregroundTick === 0) return;
     for (const id of busyChatIds) void resumeLiveTurn(id);
+    // Was fertig wurde, während die App im Hintergrund war, sofort nachziehen.
+    void reconcileFromServer();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [foregroundTick]);
 
@@ -2807,6 +2857,7 @@ export default function App() {
         });
       }
       setRemoteChats(next);
+      void reconcileFromServer();
     } catch {
       // offline → alte Liste behalten
     }
