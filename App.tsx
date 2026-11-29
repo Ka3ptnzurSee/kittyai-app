@@ -1277,7 +1277,12 @@ export default function App() {
       else next.delete(chatId);
       return next;
     });
-    if (!busy) setTurnStartedAt((prev) => (prev[chatId] ? { ...prev, [chatId]: 0 } : prev));
+    if (!busy) setTurnStartedAt((prev) => {
+      if (!prev[chatId]) return prev;
+      const next = { ...prev };
+      delete next[chatId]; // Key entfernen statt 0 setzen: kein Wachstum pro Chat/Turn
+      return next;
+    });
     // Nach jeder Antwort sind Tokens/Kosten höher und das Guthaben kleiner → sofort
     // nachziehen (Server-Cache wird per fresh umgangen), damit die Anzeige nicht
     // bis zu einer Minute hinterherhinkt.
@@ -1286,6 +1291,18 @@ export default function App() {
   function setChatThinking(chatId: string, value: string) {
     setThinkingByChat((prev) => ({ ...prev, [chatId]: value }));
   }
+  // Turn-Startzeit aus dem Server-ageMs übernehmen — aber nur bei echter Abweichung:
+  // der Busy-Poller läuft alle 3 s und würde sonst die 5,4k-Zeilen-App neu rendern
+  // und die Sekundenanzeige durch Latenz-Jitter rückwärts springen lassen (Review 29.11.).
+  function setTurnStart(chatId: string, ageMs: number | undefined) {
+    const base = Date.now() - Math.max(0, Number(ageMs) || 0);
+    setTurnStartedAt((prev) => {
+      const alt = prev[chatId] || 0;
+      if (alt && Math.abs(alt - base) < 2000) return prev;
+      return { ...prev, [chatId]: base };
+    });
+  }
+
   function persistStreamState(chatId: string) {
     const st = streamStateRef.current[chatId];
     AsyncStorage.getItem(STREAM_STATE_KEY)
@@ -1870,7 +1887,7 @@ export default function App() {
     if (state?.running) {
       abgleichGeprueftRef.current.delete(chatId); // nach dem Turn erneut prüfen dürfen
       markBusy(chatId, true);
-      setTurnStartedAt((prev) => ({ ...prev, [chatId]: Date.now() - Math.max(0, state.ageMs || 0) }));
+      setTurnStart(chatId, state.ageMs);
       // Erst LIVE fortsetzen (Resume-Anker vorhanden): kein Laden, kein Pollen.
       if (await resumeLiveTurn(chatId)) return;
       // Kein Anker (fremder App-Lauf) → das Session-Polling holt die Antwort, sobald fertig.
@@ -2699,7 +2716,7 @@ export default function App() {
         }
         if (state.running && (state.idleMs ?? 0) < 300000) {
           leerRunden.delete(id);
-          setTurnStartedAt((prev) => ({ ...prev, [id]: Date.now() - Math.max(0, state.ageMs || 0) }));
+          setTurnStart(id, state.ageMs);
           // HIER lag der Dauer-"Antwort wird geladen …"-Zustand: der Poller sah
           // running:true und wartete einfach weiter, statt den Stream anzuschließen.
           // Befund 27.11.2026 (nginx-Log: 13x turn-state in 45 s, kein chat/stream).
