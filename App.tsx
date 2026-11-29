@@ -87,12 +87,23 @@ type AgentMeta = { id: string; name: string; description: string };
 type WorkflowMeta = { id: string; name: string; cron?: string };
 
 // Eigenständige Komponente: tickt jede Sekunde, OHNE den ganzen App-Baum neu zu rendern.
-function ElapsedLabel({ style }: { style?: TextStyle }) {
-  const [sec, setSec] = useState(0);
+// Die Laufzeit kommt aus dem SERVER (turn-state.ageMs), nicht aus der Mount-Zeit:
+// nach einem App-Neustart hing die Anzeige sonst wieder bei "0s" und ein seit 15 min
+// laufender Turn sah wie ein frisch gestarteter, hängender aus (Befund 29.11.2026).
+function ElapsedLabel({ style, startedAt }: { style?: TextStyle; startedAt?: number }) {
+  const base = startedAt && Number.isFinite(startedAt) && startedAt > 0 ? startedAt : 0;
+  const [now, setNow] = useState(() => Date.now());
+  const [tick, setTick] = useState(0);
   useEffect(() => {
-    const iv = setInterval(() => setSec((s) => s + 1), 1000);
+    setNow(Date.now());
+    setTick(0);
+    const iv = setInterval(() => {
+      setNow(Date.now());
+      setTick((t) => t + 1);
+    }, 1000);
     return () => clearInterval(iv);
-  }, []);
+  }, [base]);
+  const sec = base ? Math.max(0, Math.floor((now - base) / 1000)) : tick;
   return (
     <Text style={style} numberOfLines={1}>
       denkt nach · {sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m ${sec % 60}s`}
@@ -758,6 +769,9 @@ export default function App() {
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [busyChatIds, setBusyChatIds] = useState<Set<string>>(() => new Set());
+  // Startzeitpunkt (ms) je Chat: Server-ageMs beim Anhängen/Resume → "denkt nach" zeigt
+  // die ECHTE Turn-Laufzeit statt ab Mount zu zählen.
+  const [turnStartedAt, setTurnStartedAt] = useState<Record<string, number>>({});
   // Echter Verbrauch (aus der pi-Session-Datei, vom Provider gemeldet) + DeepSeek-Guthaben
   // (live aus api.deepseek.com/user/balance). Kein Schätzwert: siehe server/usage.js.
   type UsageTokens = { tokens: number; cost: number; turns: number; lastAt?: number };
@@ -1251,6 +1265,7 @@ export default function App() {
   const requestedModel = activeChat?.model || chatModel;
   const activeModel = isModelDeactivated(requestedModel) ? fallbackModelKey() : requestedModel;
   const isThisChatBusy = activeChatId ? busyChatIds.has(activeChatId) : false;
+  const thisTurnStartedAt = activeChatId ? turnStartedAt[activeChatId] || 0 : 0;
   const thisThinking = activeChatId ? thinkingByChat[activeChatId] || "" : "";
   const thisStatus = activeChatId ? statusByChat[activeChatId] || "" : "";
 
@@ -1262,6 +1277,7 @@ export default function App() {
       else next.delete(chatId);
       return next;
     });
+    if (!busy) setTurnStartedAt((prev) => (prev[chatId] ? { ...prev, [chatId]: 0 } : prev));
     // Nach jeder Antwort sind Tokens/Kosten höher und das Guthaben kleiner → sofort
     // nachziehen (Server-Cache wird per fresh umgangen), damit die Anzeige nicht
     // bis zu einer Minute hinterherhinkt.
@@ -1650,20 +1666,22 @@ export default function App() {
   // Live-Sync/Reload: finale Antwort aus der Server-Session-Datei holen (überlebt die
   // turnRegistry-TTL) und eine leere/fehlerhafte KI-Bubble damit auffüllen.
   /** Billiger Turn-Status (~100 B) statt voller Session (21-26 KB) beim Busy-Polling. */
-  async function fetchTurnState(chatId: string): Promise<{ running: boolean; idleMs?: number; turnId?: string } | null> {
+  async function fetchTurnState(chatId: string): Promise<{ running: boolean; idleMs?: number; ageMs?: number; turnId?: string } | null> {
     try {
       const base = serverUrl.replace(/\/+$/, "");
       const res = await fetch(base + "/api/turn-state?chatId=" + encodeURIComponent(chatId), { headers: authHeaders() });
       if (!res.ok) return null;
       const data = await res.json();
       const chats = (data && data.chats) || {};
+      // Der Server liefert ageMs (Turn-Laufzeit) mit — die App zeigt daraus die echte
+      // Laufzeit statt ab Mount zu zählen (wichtig nach App-Neustart/Resume).
       // Der Server liefert die angefragte chatId als Key (26.11.2026 gefixt — vorher war der
       // Key die gehashte ID, der Treffer gelang nie und der Rückfall unten lieferte den Status
       // eines FREMDEN Chats: falsche „Nicht gesendet"-Karten, busy zu früh weg, Antwort ging
       // verloren). Rückfall nur noch, wenn GENAU EIN Chat in der Antwort steht (alter Server).
       const treffer = chats[chatId];
       if (treffer) return treffer;
-      const werte = Object.values(chats) as { running: boolean; idleMs?: number; turnId?: string }[];
+      const werte = Object.values(chats) as { running: boolean; idleMs?: number; ageMs?: number; turnId?: string }[];
       return werte.length === 1 ? werte[0] : { running: false };
     } catch {
       return null;
@@ -1852,6 +1870,7 @@ export default function App() {
     if (state?.running) {
       abgleichGeprueftRef.current.delete(chatId); // nach dem Turn erneut prüfen dürfen
       markBusy(chatId, true);
+      setTurnStartedAt((prev) => ({ ...prev, [chatId]: Date.now() - Math.max(0, state.ageMs || 0) }));
       // Erst LIVE fortsetzen (Resume-Anker vorhanden): kein Laden, kein Pollen.
       if (await resumeLiveTurn(chatId)) return;
       // Kein Anker (fremder App-Lauf) → das Session-Polling holt die Antwort, sobald fertig.
@@ -2680,6 +2699,7 @@ export default function App() {
         }
         if (state.running && (state.idleMs ?? 0) < 300000) {
           leerRunden.delete(id);
+          setTurnStartedAt((prev) => ({ ...prev, [id]: Date.now() - Math.max(0, state.ageMs || 0) }));
           // HIER lag der Dauer-"Antwort wird geladen …"-Zustand: der Poller sah
           // running:true und wartete einfach weiter, statt den Stream anzuschließen.
           // Befund 27.11.2026 (nginx-Log: 13x turn-state in 45 s, kein chat/stream).
@@ -5246,13 +5266,13 @@ export default function App() {
                         // Standard-Denkphase (lange Prefill-/Reasoning-Stille bei den
                         // Goeran-Modellen): tickende Sekunden statt statischem Text, damit
                         // klar ist, dass die App lebt und NICHT die Verbindung abgebrochen ist.
-                        <ElapsedLabel style={styles.thinkingText} />
+                        <ElapsedLabel style={styles.thinkingText} startedAt={thisTurnStartedAt} />
                       ) : thisStatus ? (
                         <RotatingShimmerText messages={[thisStatus]} intervalMs={2000} style={styles.thinkingText} />
                       ) : listening ? (
                         <ShimmerText style={styles.thinkingText} durationMs={1400}>höre zu …</ShimmerText>
                       ) : (
-                        <ElapsedLabel style={styles.thinkingText} />
+                        <ElapsedLabel style={styles.thinkingText} startedAt={thisTurnStartedAt} />
                       )}
                     </View>
                   )
