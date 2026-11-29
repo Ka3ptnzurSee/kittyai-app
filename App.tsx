@@ -1275,13 +1275,14 @@ export default function App() {
 
   function markBusy(chatId: string, busy: boolean) {
     if (busy) pilot.setNearBottom(chatId, true); // beim Senden ans Listenende hängen (Auto-Scroll)
-    setBusyChatIds((prev) => {
-      const next = new Set(prev);
-      if (busy) next.add(chatId);
-      else next.delete(chatId);
-      busyRef.current = next;
-      return next;
-    });
+    // Ref SYNCHRON setzen, nicht im State-Updater: der Updater läuft erst beim nächsten
+    // Render, aber setTurnStart() im selben Tick (Resume-Pfad) prüft busyRef sofort —
+    // sonst bräche der Guard ab und die Laufzeit fehlte nach App-Neustart (Review R5-1).
+    const n = new Set(busyRef.current);
+    if (busy) n.add(chatId);
+    else n.delete(chatId);
+    busyRef.current = n;
+    setBusyChatIds(n);
     if (!busy) setTurnInfo((prev) => {
       if (!prev[chatId]) return prev;
       const next = { ...prev };
