@@ -12,7 +12,7 @@ import {
 import Svg, { Line as SvgLine, Polyline, Rect, Text as SvgText } from "react-native-svg";
 import { Ionicons } from "./icons";
 import { colors } from "./theme";
-import { rehaTagName } from "./lib";
+import { parseDatum, rehaTagName } from "./lib";
 
 type IonName = React.ComponentProps<typeof Ionicons>["name"];
 
@@ -444,10 +444,11 @@ function Erklaerungen({ texte }: { texte: Record<string, string> }) {
   );
 }
 
-function HeuteView({ data, onCheckin, onFunktion, busy }: {
+function HeuteView({ data, onCheckin, onFunktion, onEintrag, busy }: {
   data: ComebackData;
-  onCheckin: (p: { pain?: number; swelling?: number; note?: string }) => void;
-  onFunktion: (p: { rechts: number; links: number }) => void;
+  onCheckin: (p: { pain?: number; swelling?: number; note?: string; date?: string }) => void;
+  onFunktion: (p: { rechts: number; links: number; date?: string }) => void;
+  onEintrag: (p: { name: string; typ?: string; minuten?: number; date?: string; loeschen?: boolean }) => void;
   busy: boolean;
 }) {
   const s = data.state || {};
@@ -474,6 +475,12 @@ function HeuteView({ data, onCheckin, onFunktion, busy }: {
   const [note, setNote] = useState<string>("");
   const [rechts, setRechts] = useState<string>("");
   const [links, setLinks] = useState<string>("");
+  // Rueckdatum fuer alle Eintraege: leer = heute, sonst TT.MM.[JJJJ] oder JJJJ-MM-TT.
+  const [datum, setDatum] = useState<string>("");
+  const [eintragName, setEintragName] = useState<string>("");
+  const [eintragMin, setEintragMin] = useState<string>("");
+  const datumIso = parseDatum(datum, String(s.today || ""));
+  const datumFehler = datum.trim() !== "" && !datumIso;
 
   const heute = r.heute || {};
   const funktion = s.funktion || {};
@@ -614,9 +621,19 @@ function HeuteView({ data, onCheckin, onFunktion, busy }: {
             placeholderTextColor={colors.muted}
           />
         </View>
+        <View style={styles.checkinRow}>
+          <TextInput
+            style={[styles.input, datumFehler ? styles.inputFehler : null]}
+            value={datum}
+            onChangeText={setDatum}
+            placeholder="Datum (leer = heute)"
+            placeholderTextColor={colors.muted}
+          />
+        </View>
+        {datumFehler ? <Text style={styles.hintWarn}>Datum nicht lesbar – TT.MM. oder TT.MM.JJJJ</Text> : null}
         <Pressable
-          style={[styles.btn, busy ? styles.btnDisabled : null]}
-          disabled={busy}
+          style={[styles.btn, busy || datumFehler ? styles.btnDisabled : null]}
+          disabled={busy || datumFehler}
           onPress={() => {
             const p = Number(pain);
             const sw = Number(swelling);
@@ -624,6 +641,7 @@ function HeuteView({ data, onCheckin, onFunktion, busy }: {
               pain: pain.trim() !== "" && isFinite(p) ? p : undefined,
               swelling: swelling.trim() !== "" && isFinite(sw) ? sw : undefined,
               note: note.trim() || undefined,
+              date: datumIso || undefined,
             });
           }}
           accessibilityRole="button"
@@ -671,17 +689,78 @@ function HeuteView({ data, onCheckin, onFunktion, busy }: {
           />
         </View>
         <Pressable
-          style={[styles.btn, busy ? styles.btnDisabled : null]}
-          disabled={busy}
+          style={[styles.btn, busy || datumFehler ? styles.btnDisabled : null]}
+          disabled={busy || datumFehler}
           onPress={() => {
             const rv = Number(rechts);
             const lv = Number(links);
-            if (isFinite(rv) && isFinite(lv) && rv > 0 && lv > 0) onFunktion({ rechts: rv, links: lv });
+            if (isFinite(rv) && isFinite(lv) && rv > 0 && lv > 0) {
+              onFunktion({ rechts: rv, links: lv, date: datumIso || undefined });
+            }
           }}
           accessibilityRole="button"
         >
           <Text style={styles.btnText}>Sprungtest eintragen</Text>
         </Pressable>
+        <Text style={styles.hint}>Datum oben gilt auch hier – Donnerstag nachtragen ist damit möglich.</Text>
+      </Section>
+
+      {/* Einheit ohne Uhr: Physio, Kurs, Reha-Geraet */}
+      <Section title="Einheit ohne Uhr eintragen">
+        <View style={styles.checkinRow}>
+          <TextInput
+            style={[styles.input, { flex: 2 }]}
+            value={eintragName}
+            onChangeText={setEintragName}
+            placeholder="z. B. Physio Dresden"
+            placeholderTextColor={colors.muted}
+            maxLength={80}
+          />
+          <TextInput
+            style={styles.input}
+            value={eintragMin}
+            onChangeText={setEintragMin}
+            keyboardType="numeric"
+            placeholder="min"
+            placeholderTextColor={colors.muted}
+          />
+        </View>
+        <View style={styles.checkinRow}>
+          <Pressable
+            style={[styles.btn, { flex: 1 }, busy || datumFehler || !eintragName.trim() ? styles.btnDisabled : null]}
+            disabled={busy || datumFehler || !eintragName.trim()}
+            onPress={() => {
+              const m = Number(eintragMin);
+              onEintrag({
+                name: eintragName.trim(),
+                typ: "Physio",
+                minuten: eintragMin.trim() !== "" && isFinite(m) ? m : undefined,
+                date: datumIso || undefined,
+              });
+            }}
+            accessibilityRole="button"
+          >
+            <Text style={styles.btnText}>Als erledigt eintragen</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.btn, styles.btnGhost, busy || !eintragName.trim() ? styles.btnDisabled : null]}
+            disabled={busy || !eintragName.trim()}
+            onPress={() =>
+              onEintrag({
+                name: eintragName.trim(),
+                date: datumIso || undefined,
+                loeschen: true,
+              })
+            }
+            accessibilityRole="button"
+          >
+            <Text style={styles.btnGhostText}>Entfernen</Text>
+          </Pressable>
+        </View>
+        <Text style={styles.hint}>
+          Zählt im Kalender wie Garmin/Strava – der Tag steht dann auf „erledigt“. Wichtig, weil die Uhr eine
+          Physio-Einheit nicht aufzeichnet.
+        </Text>
       </Section>
     </View>
   );
@@ -1322,6 +1401,7 @@ export function RehaTab({
             busy={busy}
             onCheckin={(p) => post("/api/comeback/checkin", p)}
             onFunktion={(p) => post("/api/comeback/funktion", { ...p, kind: "sprung", unit: "cm" })}
+            onEintrag={(p) => post("/api/comeback/eintrag", p)}
           />
         );
     }
@@ -1461,6 +1541,8 @@ const styles = StyleSheet.create({
   section: { gap: 8 },
   sectionTitle: { color: colors.muted, fontSize: 12, fontWeight: "700", textTransform: "uppercase", letterSpacing: 0.4 },
   hint: { color: colors.muted, fontSize: 12 },
+  hintWarn: { color: colors.danger, fontSize: 12 },
+  inputFehler: { borderColor: colors.danger },
   syncHint: { color: colors.muted, fontSize: 11, marginTop: 6 },
   failTitle: { color: colors.text, fontSize: 16, fontWeight: "600" },
   failText: { color: colors.muted, fontSize: 13, textAlign: "center" },

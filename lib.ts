@@ -1201,6 +1201,40 @@ export function rehaTagName(state: { today?: string; weekday?: number } | null |
 }
 
 /**
+ * Rueckdatum aus einem Eingabefeld lesen (Reha: Check-in/Sprungtest nachtragen).
+ *
+ * Akzeptiert "", "TT.MM.", "TT.MM.JJ", "TT.MM.JJJJ" und "JJJJ-MM-TT".
+ * Rueckgabe: "" = kein Datum gewaehlt (heute), ISO-String = gueltig,
+ * null = unlesbar, unmoegliches Datum oder in der Zukunft.
+ * `todayIso` ist der Server-Tag (state.today), damit die App nicht gegen die
+ * Geraetezeitzone prueft.
+ */
+export function parseDatum(text: string, todayIso?: string): string | null {
+  const roh = (text || "").trim();
+  if (!roh) return "";
+  const heute =
+    /^\d{4}-\d{2}-\d{2}$/.test(todayIso || "") ? new Date(todayIso + "T00:00:00") : new Date();
+  let jahr: number, monat: number, tag: number;
+  let m = roh.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (m) {
+    jahr = Number(m[1]);
+    monat = Number(m[2]);
+    tag = Number(m[3]);
+  } else {
+    m = roh.match(/^(\d{1,2})\.(\d{1,2})\.(\d{2,4})?$/);
+    if (!m) return null;
+    tag = Number(m[1]);
+    monat = Number(m[2]);
+    jahr = m[3] ? Number(m[3].length === 2 ? "20" + m[3] : m[3]) : heute.getFullYear();
+  }
+  const d = new Date(jahr, monat - 1, tag);
+  if (d.getFullYear() !== jahr || d.getMonth() !== monat - 1 || d.getDate() !== tag) return null;
+  const heuteMitternacht = new Date(heute.getFullYear(), heute.getMonth(), heute.getDate());
+  if (d.getTime() > heuteMitternacht.getTime()) return null;
+  return `${jahr}-${String(monat).padStart(2, "0")}-${String(tag).padStart(2, "0")}`;
+}
+
+/**
  * Filter der Chat-Liste.
  *   "app"    = nur Chats, die auf DIESEM Gerät liegen
  *   "server" = Verläufe, die nur auf dem Server liegen (anderes Gerät/App-Instanz)

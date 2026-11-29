@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert";
 import { isGeneratedFileHref, fileExtOf, isFallbackReply, mirrorOffset } from "../lib.ts";
-import { joinTurnSegments, longestTurnText, turnTextOfLastTurn, collapseTurnBubbles, turnKeyOf, INCOMPLETE_TURN_HINT, TURN_TOOL_PREFIX, TURN_SEGMENT_SEP, isRestartErrorKind, isRestartErrorText, RESTART_RELOAD_DELAYS_MS, shouldCollapseBubble, COLLAPSED_HINT, MAX_INLINE_TEXT_CHARS, LOCAL_TRUNC_MARKER, hasLocalTruncation, healTruncatedMessages, createOpenedRegistry, Utf8Decoder, SseParser, argSummary, breakLongLines, breakUnbreakable, formatTime, relativeTime, presetCron, cronLabel, toolMeta, toolLabel, safeImageUri, absoluteImageUri, compactChatsForStorage, trimChatsForStorage, mergeServerTail, MAX_STORAGE_CHARS, MAX_STORED_MESSAGES, sanitizeLoadedMessages, stripErrorFlags, rehaTagName, filterChatsBySource, chatSourceCounts, shouldAutoLoadOlder, nextAutoWindow, nextManualWindow, CHAT_WINDOW_MAX, CHAT_WINDOW_INIT, chatWindowSlice, chatWindowHidden } from "../lib.ts";
+import { joinTurnSegments, longestTurnText, turnTextOfLastTurn, collapseTurnBubbles, turnKeyOf, INCOMPLETE_TURN_HINT, TURN_TOOL_PREFIX, TURN_SEGMENT_SEP, isRestartErrorKind, isRestartErrorText, RESTART_RELOAD_DELAYS_MS, shouldCollapseBubble, COLLAPSED_HINT, MAX_INLINE_TEXT_CHARS, LOCAL_TRUNC_MARKER, hasLocalTruncation, healTruncatedMessages, createOpenedRegistry, Utf8Decoder, SseParser, argSummary, breakLongLines, breakUnbreakable, formatTime, relativeTime, presetCron, cronLabel, toolMeta, toolLabel, safeImageUri, absoluteImageUri, compactChatsForStorage, trimChatsForStorage, mergeServerTail, MAX_STORAGE_CHARS, MAX_STORED_MESSAGES, sanitizeLoadedMessages, stripErrorFlags, rehaTagName, parseDatum, filterChatsBySource, chatSourceCounts, shouldAutoLoadOlder, nextAutoWindow, nextManualWindow, CHAT_WINDOW_MAX, CHAT_WINDOW_INIT, chatWindowSlice, chatWindowHidden } from "../lib.ts";
 
 test("Utf8Decoder dekodiert ASCII", () => {
   const d = new Utf8Decoder();
@@ -970,4 +970,32 @@ test("mirrorOffset: unplausible Werte klemmen statt NaN zu liefern", () => {
   assert.strictEqual(mirrorOffset(1000, Number.NaN), 1000);
   assert.strictEqual(mirrorOffset(1000, -50), 1000, "negativer Overscroll klemmt auf 0");
   assert.strictEqual(mirrorOffset(1000, 99999), 0);
+});
+
+// Reha nachtragen: Donnerstag-Physio ohne Uhr muss rueckdatiert eintragbar sein.
+test("parseDatum versteht die Eingabeformen", () => {
+  assert.strictEqual(parseDatum("", "2026-11-29"), "");
+  assert.strictEqual(parseDatum("   ", "2026-11-29"), "");
+  assert.strictEqual(parseDatum("26.11.", "2026-11-29"), "2026-11-26");
+  assert.strictEqual(parseDatum("26.11.2026", "2026-11-29"), "2026-11-26");
+  assert.strictEqual(parseDatum("26.11.26", "2026-11-29"), "2026-11-26");
+  assert.strictEqual(parseDatum("2026-11-26", "2026-11-29"), "2026-11-26");
+  assert.strictEqual(parseDatum("5.1.", "2026-11-29"), "2026-01-05");
+  assert.strictEqual(parseDatum("29.11.", "2026-11-29"), "2026-11-29");
+});
+
+test("parseDatum weist Unsinn, Unmoegliches und Zukunft ab", () => {
+  assert.strictEqual(parseDatum("27.11", "2026-11-29"), null);      // kein Punkt am Ende
+  assert.strictEqual(parseDatum("31.02.", "2026-11-29"), null);     // 31. Februar
+  assert.strictEqual(parseDatum("00.11.", "2026-11-29"), null);     // Tag 0
+  assert.strictEqual(parseDatum("26.13.", "2026-11-29"), null);     // Monat 13
+  assert.strictEqual(parseDatum("30.11.", "2026-11-29"), null);     // morgen
+  assert.strictEqual(parseDatum("2027-01-01", "2026-11-29"), null); // naechstes Jahr
+  assert.strictEqual(parseDatum("abc", "2026-11-29"), null);
+  assert.strictEqual(parseDatum("-1.11.", "2026-11-29"), null);
+});
+
+test("parseDatum nullt auch das Schaltjahr-Februar-Ende nicht weg", () => {
+  assert.strictEqual(parseDatum("29.02.2028", "2028-03-01"), "2028-02-29");
+  assert.strictEqual(parseDatum("29.02.2027", "2028-03-01"), null);
 });
