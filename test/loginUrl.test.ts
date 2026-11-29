@@ -50,6 +50,8 @@ test("Login-Screen: Routing-Parameter (host/port/encrypt/token/path) werden abge
     `${DIR}vnc.html?path=/websockify`,
     `${DIR}vnc.html#path=..%2F..%2Fapi`,
     `${DIR}vnc.html?path=..\\..\\api`,
+    `${DIR}vnc.html#path=%252e%252e%252fapi`,
+    `${DIR}vnc.html?path=%252e%252e%252f%252e%252e%252fapi`,
   ]) {
     assert.strictEqual(allowLoginUrl(URL_, bad), false, bad);
   }
@@ -57,6 +59,10 @@ test("Login-Screen: Routing-Parameter (host/port/encrypt/token/path) werden abge
 
 test("Login-Screen: fremde Hosts, Tickets, Schemata und Pfad-Escapes bleiben gesperrt", () => {
   const other = "f".repeat(48);
+  for (const n of [47, 49, 50]) {
+    const t = "a".repeat(n);
+    assert.strictEqual(allowLoginUrl(URL_, `${ORIGIN}/login-browser/${t}/vnc.html`), false, `Ticketlaenge ${n}`);
+  }
   for (const bad of [
     `${ORIGIN}/kittyai/api/chats`,
     "https://evil.example/phish.html",
@@ -67,6 +73,10 @@ test("Login-Screen: fremde Hosts, Tickets, Schemata und Pfad-Escapes bleiben ges
     `${DIR}..\\..\\api\\chats`,
     `${DIR}%252e%252e%252f%252e%252e%252fapi`,
     `${DIR}%25252e%25252e/api`,
+    `${DIR}%2525252e%2525252e/api/chats`,
+    `${DIR}vnc.html%C`,
+    `${DIR}vnc.html%2`,
+    `${DIR}vnc.html#host=evil.example#again`,
     `${DIR}%c0%ae%c0%ae/api`,
     `${ORIGIN}/login-browser/${other}/vnc.html`,
     `${ORIGIN}/login-browser/${T.toUpperCase()}/vnc.html`,

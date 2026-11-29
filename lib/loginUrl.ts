@@ -47,8 +47,12 @@ function safeParams(u: URL): boolean {
       if (DENY_PARAMS.has(k)) return false;
       if (k === "path") {
         // websockify-Pfad ist relativ ("websockify"). Alles Absolute oder mit
-        // Dot-Segmenten wuerde aus der Sitzung herausfuehren.
-        const v = String(value).toLowerCase();
+        // Dot-Segmenten wuerde aus der Sitzung herausfuehren. Der Wert wird wie
+        // der Pfad mehrfach dekodiert: #path=%252e%252e%252fapi ist derselbe
+        // Ausbruch wie im Pfad selbst (Review-Runde 3).
+        const decoded = deepDecode(String(value));
+        if (decoded === null) return false;
+        const v = decoded.toLowerCase();
         if (v.includes("://") || v.startsWith("/") || v.includes("..") || v.includes("\\")) return false;
       }
     }
@@ -113,9 +117,11 @@ export function allowLoginUrl(url: string | null | undefined, candidate: string 
 
   const path = deepDecode(c.pathname);
   if (path === null || path.includes("\\")) return false;
-  // Kaputte Prozent-Kodierung (%ZZ, %C) nicht durchreichen: der Server wuerde
-  // anders dekodieren als die WebView — genau daraus entstehen Bypaesse.
-  if (/%[^0-9a-f]/i.test(path) || /%$/.test(path)) return false;
+  // Alles, was nach der Dekodierung noch ein '%' enthaelt, ist entweder eine
+  // Halb-Escape (%C, %2), eine kaputte Kodierung (%ZZ) oder eine >=4-fach
+  // kodierte Kette. Der Server dekodiert dann anders als die WebView — genau
+  // daraus entstehen Bypaesse. Deshalb fail-closed.
+  if (path.includes("%")) return false;
   const segs = path.split("/");
   if (segs.includes("..") || segs.includes(".")) return false;
   // Vergleich doppelt: kodiert (wie gesendet) und dekodiert (wie der Server sieht).
