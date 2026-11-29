@@ -5,16 +5,17 @@
 // Cookies serverseitig im Backend-Profil -- die App braucht keinen Zugriff auf den
 // iOS-Cookie-Store und kein natives Modul.
 //
-// Bedienung: Das Bild ist antippbar (Maus/Touch wird gesendet), Texteingabe laeuft
-// ueber das Feld unten -> POST /api/login/type -> xdotool type im Login-Display.
-// Grund: die iOS-Bildschirmtastatur im Canvas liefert keine Sondertasten/Dead-Keys;
-// Passwort und OTP sollen nicht getippt werden muessen.
+// Bedienung wie ein natives Fenster: Das Bild ist antippbar (Maus/Touch geht an den
+// Remote-Browser), die iOS-Tastatur erscheint NUR wenn dort ein Textfeld den Fokus
+// hat (die Seite fragt dafuer GET /api/login/state; der Server liest den Fokus per
+// CDP in Chrome). Keine eigene Tastenleiste, kein Textfeld in der App.
+// Ist die Anmeldung durch, meldet die Seite "login-done"; dann werden die Cookies
+// automatisch gesichert (onFinish) und die Ansicht schliesst sich.
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { WebView } from "react-native-webview";
 import { Ionicons } from "./icons";
 import { colors } from "./theme";
-import * as Clipboard from "expo-clipboard";
 import { allowLoginUrl, loginAllowedOrigin } from "./lib/loginUrl";
 
 type Props = {
@@ -23,24 +24,13 @@ type Props = {
   url: string | null;
   busy: boolean;
   status: string | null;
-  onType: (text: string) => void;
-  onKey: (key: string) => void;
   onFinish: () => void;
   onCancel: () => void;
 };
 
-const QUICK_KEYS: { key: string; label: string }[] = [
-  { key: "Return", label: "Enter" },
-  { key: "Tab", label: "Tab" },
-  { key: "BackSpace", label: "←" },
-  { key: "ctrl+a", label: "Alles" },
-  { key: "Escape", label: "Esc" },
-];
-
-export default function LoginScreen({ visible, title, url, busy, status, onType, onKey, onFinish, onCancel }: Props) {
-  const [text, setText] = useState("");
+export default function LoginScreen({ visible, title, url, busy, status, onFinish, onCancel }: Props) {
   const [loaded, setLoaded] = useState(false);
-  const [secret, setSecret] = useState(true);
+  const [note, setNote] = useState<string | null>(null);
 
   // Nur den Session-Ordner dieser Login-Sitzung laden: /login-browser/<ticket>/…
   // Details und Begruendung: lib/loginUrl.ts (dort auch getestet).
@@ -52,42 +42,27 @@ export default function LoginScreen({ visible, title, url, busy, status, onType,
 
   useEffect(() => {
     if (!visible) {
-      setText("");
       setLoaded(false);
+      setNote(null);
     }
   }, [visible]);
 
-  function sendText() {
-    const t = text;
-    if (!t.trim()) return;
-    onType(t);
-    setText("");
-  }
-
-  async function pasteFromClipboard() {
+  // Meldung der Seite: die Anmeldung ist durch -> Cookies sichern, Ansicht zu.
+  function onPageMessage(raw: string) {
+    let msg: any = null;
     try {
-      const clip = await Clipboard.getStringAsync();
-      if (clip && clip.trim()) onType(clip.trim());
+      msg = JSON.parse(raw);
     } catch {
-      /* Zwischenablage nicht lesbar: nichts tun */
+      return;
     }
+    if (!msg || msg.type !== "login-done") return;
+    setNote("Anmeldung fertig — Zugangsdaten werden gesichert …");
+    onFinish();
   }
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onCancel}>
       <View style={styles.wrap}>
-        <View style={styles.header}>
-          <Pressable onPress={onCancel} hitSlop={10} accessibilityRole="button" accessibilityLabel="Abbrechen">
-            <Ionicons name="close" size={22} color={colors.text} />
-          </Pressable>
-          <Text style={styles.title} numberOfLines={1}>
-            {title}
-          </Text>
-          <Pressable onPress={onFinish} disabled={busy} hitSlop={10} accessibilityRole="button" accessibilityLabel="Fertig, Cookies sichern">
-            {busy ? <ActivityIndicator size="small" color={colors.accent} /> : <Text style={styles.done}>Fertig</Text>}
-          </Pressable>
-        </View>
-
         <View style={styles.screen}>
           {url && allowUrl(url) && allowedOrigin ? (
             <>
@@ -102,6 +77,8 @@ export default function LoginScreen({ visible, title, url, busy, status, onType,
                 mediaPlaybackRequiresUserAction={false}
                 setSupportMultipleWindows={false}
                 onLoadEnd={() => setLoaded(true)}
+                // Meldung der Seite: Anmeldung durch -> Cookies sichern, Ansicht zu.
+                onMessage={(e) => onPageMessage(e.nativeEvent.data)}
                 // Nur eigene Verbindung zulassen: noVNC laedt ausschliesslich
                 // Assets und den WebSocket dieser Session.
                 onShouldStartLoadWithRequest={(r) => allowUrl(r.url)}
@@ -127,93 +104,49 @@ export default function LoginScreen({ visible, title, url, busy, status, onType,
           )}
         </View>
 
-        <View style={styles.keypad}>
-          <View style={styles.keyRow}>
-            <TextInput
-              style={styles.input}
-              value={text}
-              onChangeText={setText}
-              placeholder="Text ins Remote-Fenster tippen (Passwort, OTP)"
-              placeholderTextColor={colors.muted}
-              autoCapitalize="none"
-              autoCorrect={false}
-              secureTextEntry={secret}
-              returnKeyType="send"
-              onSubmitEditing={sendText}
-              accessibilityLabel="Text fuer das Remote-Fenster"
-            />
-            <Pressable
-              onPress={() => setSecret((v) => !v)}
-              style={styles.chip}
-              accessibilityRole="button"
-              accessibilityLabel={secret ? "Eingabe sichtbar machen" : "Eingabe verbergen"}
-            >
-              <Ionicons name={secret ? "eye-off-outline" : "eye-outline"} size={16} color={colors.text} />
-            </Pressable>
-            <Pressable onPress={sendText} style={styles.sendBtn} accessibilityRole="button" accessibilityLabel="Text senden">
-              <Ionicons name="arrow-up" size={18} color={colors.surface} />
-            </Pressable>
-          </View>
-          <View style={styles.keyRow}>
-            <Pressable onPress={pasteFromClipboard} style={styles.chip} accessibilityRole="button">
-              <Text style={styles.chipText}>Einfügen</Text>
-            </Pressable>
-            {QUICK_KEYS.map((k) => (
-              <Pressable key={k.key} onPress={() => onKey(k.key)} style={styles.chip} accessibilityRole="button">
-                <Text style={styles.chipText}>{k.label}</Text>
-              </Pressable>
-            ))}
-          </View>
-          {status ? (
-            <Text style={styles.status} numberOfLines={3}>
-              {status}
+        {/* Nur ein kleiner Schliessen-Knopf ueber dem Bild — das Fenster selbst
+            ist randlos, damit es wie ein natives Fenster wirkt. */}
+        <Pressable
+          onPress={onCancel}
+          hitSlop={12}
+          style={styles.close}
+          accessibilityRole="button"
+          accessibilityLabel={`${title} schliessen`}
+        >
+          <Ionicons name="close" size={18} color="#fff" />
+        </Pressable>
+
+        {busy || note || status ? (
+          <View style={styles.toast} pointerEvents="none">
+            {busy ? <ActivityIndicator size="small" color="#fff" /> : null}
+            <Text style={styles.toastText} numberOfLines={2}>
+              {note || status || "Sichere Zugangsdaten …"}
             </Text>
-          ) : null}
-        </View>
+          </View>
+        ) : null}
       </View>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: { flex: 1, backgroundColor: colors.bg },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    backgroundColor: colors.surface,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
-  },
-  title: { flex: 1, fontSize: 15, fontWeight: "700", color: colors.text },
-  done: { fontSize: 15, fontWeight: "700", color: colors.accent },
+  wrap: { flex: 1, backgroundColor: "#000" },
   screen: { flex: 1, backgroundColor: "#000" },
   web: { flex: 1, backgroundColor: "#000" },
-  loading: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center", gap: 8, backgroundColor: colors.bg },
+  loading: {
+    position: "absolute", top: 0, left: 0, right: 0, bottom: 0,
+    alignItems: "center", justifyContent: "center", gap: 8, backgroundColor: colors.bg,
+  },
   loadingText: { fontSize: 13, color: colors.muted },
-  keypad: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    gap: 8,
-    backgroundColor: colors.surface,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.border,
+  close: {
+    position: "absolute", top: 46, left: 12, width: 32, height: 32, borderRadius: 16,
+    alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,.42)",
   },
-  keyRow: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" },
-  input: {
-    flex: 1,
-    minHeight: 36,
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    backgroundColor: colors.surface2,
-    color: colors.text,
-    fontSize: 14,
+  toast: {
+    position: "absolute", bottom: 34, left: 24, right: 24, flexDirection: "row",
+    alignItems: "center", justifyContent: "center", gap: 8,
+    paddingHorizontal: 14, paddingVertical: 9, borderRadius: 999,
+    backgroundColor: "rgba(20,22,26,.86)",
   },
-  sendBtn: { width: 36, height: 36, borderRadius: 10, backgroundColor: colors.accent, alignItems: "center", justifyContent: "center" },
-  chip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, backgroundColor: colors.surface2 },
-  chipText: { fontSize: 12, fontWeight: "600", color: colors.text },
-  status: { fontSize: 12, color: colors.muted, lineHeight: 16 },
+  toastText: { flexShrink: 1, fontSize: 12.5, fontWeight: "600", color: "#fff", textAlign: "center" },
 });

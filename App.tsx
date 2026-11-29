@@ -5843,8 +5843,6 @@ export default function App() {
         url={loginSessionState ? loginSessionState.url : null}
         busy={loginBusy}
         status={loginStatus}
-        onType={loginSendText}
-        onKey={loginSendKey}
         onFinish={finishLogin}
         onCancel={cancelLogin}
       />

@@ -1221,7 +1221,7 @@ export function parseDatum(text: string, todayIso?: string): string | null {
     monat = Number(m[2]);
     tag = Number(m[3]);
   } else {
-    m = roh.match(/^(\d{1,2})\.(\d{1,2})\.(\d{2,4})?$/);
+    m = roh.match(/^(\d{1,2})\.(\d{1,2})\.?(\d{2,4})?$/);
     if (!m) return null;
     tag = Number(m[1]);
     monat = Number(m[2]);

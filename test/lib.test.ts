@@ -985,7 +985,7 @@ test("parseDatum versteht die Eingabeformen", () => {
 });
 
 test("parseDatum weist Unsinn, Unmoegliches und Zukunft ab", () => {
-  assert.strictEqual(parseDatum("27.11", "2026-11-29"), null);      // kein Punkt am Ende
+  assert.strictEqual(parseDatum("27.11", "2026-11-29"), "2026-11-27"); // ohne Schlusspunkt erlaubt
   assert.strictEqual(parseDatum("31.02.", "2026-11-29"), null);     // 31. Februar
   assert.strictEqual(parseDatum("00.11.", "2026-11-29"), null);     // Tag 0
   assert.strictEqual(parseDatum("26.13.", "2026-11-29"), null);     // Monat 13

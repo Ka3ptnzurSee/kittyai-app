@@ -743,8 +743,8 @@ function HeuteView({ data, onCheckin, onFunktion, onEintrag, busy }: {
             <Text style={styles.btnText}>Als erledigt eintragen</Text>
           </Pressable>
           <Pressable
-            style={[styles.btn, styles.btnGhost, busy || !eintragName.trim() ? styles.btnDisabled : null]}
-            disabled={busy || !eintragName.trim()}
+            style={[styles.btn, styles.btnGhost, busy || datumFehler || !eintragName.trim() ? styles.btnDisabled : null]}
+            disabled={busy || datumFehler || !eintragName.trim()}
             onPress={() =>
               onEintrag({
                 name: eintragName.trim(),

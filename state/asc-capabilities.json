@@ -1,5 +1,5 @@
 {
-  "ts": "2026-11-23T15:56:14.618Z",
+  "ts": "2026-11-29T15:52:52.534Z",
   "apply": false,
   "team": "VW2SBC8228",
   "bundleIds": [
@@ -20,10 +20,10 @@
         "FAMILY_CONTROLS_DISTRIBUTION",
         "TAP_TO_DISPLAY_ID",
         "NETWORK_SLICING",
-        "HOMEKIT",
-        "HEALTHKIT",
         "ACCESS_WIFI_INFORMATION",
-        "APP_GROUPS"
+        "HEALTHKIT",
+        "APP_GROUPS",
+        "HOMEKIT"
       ],
       "capsEnabled": [],
       "error": null,
@@ -59,8 +59,8 @@
       "created": false,
       "capsBefore": [
         "IN_APP_PURCHASE",
-        "PUSH_NOTIFICATIONS",
-        "APP_GROUPS"
+        "APP_GROUPS",
+        "PUSH_NOTIFICATIONS"
       ],
       "capsEnabled": [],
       "error": null,
