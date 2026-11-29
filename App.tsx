@@ -28,6 +28,7 @@ import { setAudioModeAsync, useAudioPlayer } from "expo-audio";
 import VoiceMode from "./VoiceMode";
 import { CHAT_WINDOW_INIT, CHAT_WINDOW_MAX, CHAT_WINDOW_STEP, chatWindowHidden, chatWindowSlice, mirrorOffset, nextAutoWindow, nextManualWindow, shouldAutoLoadOlder } from "./lib";
 import { SPEECH_LANG, SPEECH_RESTART_MS, speechErrorText, voiceHooks } from "./voice";
+import { turnLabel } from "./lib/elapsed";
 import { File, Paths } from "expo-file-system";
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
 import * as Notifications from "expo-notifications";
@@ -86,11 +87,21 @@ type SkillMeta = { id: string; name: string; description: string };
 type AgentMeta = { id: string; name: string; description: string };
 type WorkflowMeta = { id: string; name: string; cron?: string };
 
+// Antwort von GET /api/turn-state für einen Chat (queueMs/queued ab 29.11.2026).
+type TurnState = {
+  running: boolean;
+  idleMs?: number;
+  ageMs?: number;
+  queueMs?: number;
+  queued?: boolean;
+  turnId?: string;
+};
+
 // Eigenständige Komponente: tickt jede Sekunde, OHNE den ganzen App-Baum neu zu rendern.
 // Die Laufzeit kommt aus dem SERVER (turn-state.ageMs), nicht aus der Mount-Zeit:
 // nach einem App-Neustart hing die Anzeige sonst wieder bei "0s" und ein seit 15 min
 // laufender Turn sah wie ein frisch gestarteter, hängender aus (Befund 29.11.2026).
-function ElapsedLabel({ style, startedAt }: { style?: TextStyle; startedAt?: number }) {
+function ElapsedLabel({ style, startedAt, waitMs, queued }: { style?: TextStyle; startedAt?: number; waitMs?: number; queued?: boolean }) {
   const base = startedAt && Number.isFinite(startedAt) && startedAt > 0 ? startedAt : 0;
   const [now, setNow] = useState(() => Date.now());
   const [tick, setTick] = useState(0);
@@ -106,7 +117,7 @@ function ElapsedLabel({ style, startedAt }: { style?: TextStyle; startedAt?: num
   const sec = base ? Math.max(0, Math.floor((now - base) / 1000)) : tick;
   return (
     <Text style={style} numberOfLines={1}>
-      denkt nach · {sec < 60 ? `${sec}s` : sec < 3600 ? `${Math.floor(sec / 60)}m ${sec % 60}s` : `${Math.floor(sec / 3600)}h ${Math.floor((sec % 3600) / 60)}m`}
+      {turnLabel(sec, Number(waitMs) || 0, !!queued)}
     </Text>
   );
 }
@@ -769,10 +780,12 @@ export default function App() {
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [busyChatIds, setBusyChatIds] = useState<Set<string>>(() => new Set());
-  // Startzeitpunkt (turnId + ms) je Chat: Server-ageMs beim Anhängen/Resume → "denkt nach"
-  // zeigt die ECHTE Turn-Laufzeit statt ab Mount zu zählen. Die turnId hält neue Turns
-  // auseinander: nur INNERHALB desselben Turns wird die Zeit monoton nach unten korrigiert.
-  const [turnInfo, setTurnInfo] = useState<Record<string, { turnId: string; startedAt: number }>>({});
+  // Startzeitpunkt + Wartezeit (turnId, startedAt, queueMs, queued) je Chat: Server-Werte
+  // aus /api/turn-state → "denkt nach" zeigt die ECHTE Turn-Laufzeit statt ab Mount zu zählen,
+  // und eine Nachricht, die noch auf einen Engine-Slot wartet, zeigt "wartet auf freien Slot".
+  // Die turnId hält neue Turns auseinander: nur INNERHALB desselben Turns wird die Zeit
+  // monoton nach unten korrigiert.
+  const [turnInfo, setTurnInfo] = useState<Record<string, { turnId: string; startedAt: number; queueMs: number; queued: boolean }>>({});
   // Spiegel von busyChatIds für Funktionen, die nicht im Render-Kontext laufen
   // (setTurnStart darf keinen Key für einen NICHT-busy Chat wieder anlegen).
   const busyRef = useRef<Set<string>>(new Set());
@@ -1269,7 +1282,10 @@ export default function App() {
   const requestedModel = activeChat?.model || chatModel;
   const activeModel = isModelDeactivated(requestedModel) ? fallbackModelKey() : requestedModel;
   const isThisChatBusy = activeChatId ? busyChatIds.has(activeChatId) : false;
-  const thisTurnStartedAt = activeChatId ? turnInfo[activeChatId]?.startedAt || 0 : 0;
+  const thisTurn = activeChatId ? turnInfo[activeChatId] : undefined;
+  const thisTurnStartedAt = thisTurn?.startedAt || 0;
+  const thisTurnWaitMs = thisTurn?.queueMs || 0;
+  const thisTurnQueued = thisTurn?.queued || false;
   const thisThinking = activeChatId ? thinkingByChat[activeChatId] || "" : "";
   const thisStatus = activeChatId ? statusByChat[activeChatId] || "" : "";
 
@@ -1303,34 +1319,37 @@ export default function App() {
   // Regeln: ohne gültiges ageMs bleibt der bekannte Wert stehen; INNERHALB eines Turns
   // wird die Startzeit nur nach FRÜHER korrigiert (nie nach später = nie rückwärts zählen);
   // eine andere turnId ist ein neuer Turn und wird immer übernommen.
-  function setTurnStart(chatId: string, turnId: string | undefined, ageMs: number | undefined) {
+  function setTurnStart(chatId: string, turnId: string | undefined, ageMs: number | undefined, queueMs?: number, queued?: boolean) {
     if (!busyRef.current.has(chatId)) return; // Chat ist fertig -> keinen Key nachtragen
     const age = Number(ageMs);
     if (!Number.isFinite(age) || age < 0) return;
     const start = Date.now() - age;
+    const wait = Number.isFinite(Number(queueMs)) ? Math.max(0, Number(queueMs)) : 0;
+    const isQueued = !!queued;
     const id = String(turnId || "");
     setTurnInfo((prev) => {
       const alt = prev[chatId];
+      const werte = { turnId: id, startedAt: start, queueMs: wait, queued: isQueued };
       if (alt) {
         // Ohne turnId (Alt-Server/Proxy) wäre "" == "" ein falsches "gleicher Turn":
         // dann übernehmen, aber nie einen späteren Start (Sekunden liefen rückwärts).
         if (!id) {
-          if (Math.abs(alt.startedAt - start) < 2000) return prev;
+          if (Math.abs(alt.startedAt - start) < 2000 && alt.queued === isQueued) return prev;
           if (start > alt.startedAt) return prev;
-          return { ...prev, [chatId]: { turnId: id, startedAt: start } };
+          return { ...prev, [chatId]: werte };
         }
-        if (alt.turnId !== id) return { ...prev, [chatId]: { turnId: id, startedAt: start } };
-        if (Math.abs(alt.startedAt - start) < 2000) return prev;
+        if (alt.turnId !== id) return { ...prev, [chatId]: werte };
+        if (Math.abs(alt.startedAt - start) < 2000 && alt.queued === isQueued) return prev;
         if (start > alt.startedAt) return prev; // gleicher Turn, späterer Start = Mess-Jitter
       }
-      return { ...prev, [chatId]: { turnId: id, startedAt: start } };
+      return { ...prev, [chatId]: werte };
     });
   }
 
   // Eigener Send: die Laufzeit startet JETZT — ohne diesen Anker zeigte ein neuer Turn
   // bei Sekunde 0 die Laufzeit des vorigen Turns (übrig gebliebener Key).
   function setTurnStartLocal(chatId: string) {
-    setTurnInfo((prev) => ({ ...prev, [chatId]: { turnId: "", startedAt: Date.now() } }));
+    setTurnInfo((prev) => ({ ...prev, [chatId]: { turnId: "", startedAt: Date.now(), queueMs: 0, queued: false } }));
   }
 
   function persistStreamState(chatId: string) {
@@ -1713,7 +1732,7 @@ export default function App() {
   // Live-Sync/Reload: finale Antwort aus der Server-Session-Datei holen (überlebt die
   // turnRegistry-TTL) und eine leere/fehlerhafte KI-Bubble damit auffüllen.
   /** Billiger Turn-Status (~100 B) statt voller Session (21-26 KB) beim Busy-Polling. */
-  async function fetchTurnState(chatId: string): Promise<{ running: boolean; idleMs?: number; ageMs?: number; turnId?: string } | null> {
+  async function fetchTurnState(chatId: string): Promise<TurnState | null> {
     try {
       const base = serverUrl.replace(/\/+$/, "");
       const res = await fetch(base + "/api/turn-state?chatId=" + encodeURIComponent(chatId), { headers: authHeaders() });
@@ -1728,7 +1747,7 @@ export default function App() {
       // verloren). Rückfall nur noch, wenn GENAU EIN Chat in der Antwort steht (alter Server).
       const treffer = chats[chatId];
       if (treffer) return treffer;
-      const werte = Object.values(chats) as { running: boolean; idleMs?: number; ageMs?: number; turnId?: string }[];
+      const werte = Object.values(chats) as TurnState[];
       return werte.length === 1 ? werte[0] : { running: false };
     } catch {
       return null;
@@ -1917,7 +1936,7 @@ export default function App() {
     if (state?.running) {
       abgleichGeprueftRef.current.delete(chatId); // nach dem Turn erneut prüfen dürfen
       markBusy(chatId, true);
-      setTurnStart(chatId, state.turnId, state.ageMs);
+      setTurnStart(chatId, state.turnId, state.ageMs, state.queueMs, state.queued);
       // Erst LIVE fortsetzen (Resume-Anker vorhanden): kein Laden, kein Pollen.
       if (await resumeLiveTurn(chatId)) return;
       // Kein Anker (fremder App-Lauf) → das Session-Polling holt die Antwort, sobald fertig.
@@ -2746,7 +2765,7 @@ export default function App() {
         }
         if (state.running && (state.idleMs ?? 0) < 300000) {
           leerRunden.delete(id);
-          setTurnStart(id, state.turnId, state.ageMs);
+          setTurnStart(id, state.turnId, state.ageMs, state.queueMs, state.queued);
           // HIER lag der Dauer-"Antwort wird geladen …"-Zustand: der Poller sah
           // running:true und wartete einfach weiter, statt den Stream anzuschließen.
           // Befund 27.11.2026 (nginx-Log: 13x turn-state in 45 s, kein chat/stream).
@@ -5314,13 +5333,13 @@ export default function App() {
                         // Standard-Denkphase (lange Prefill-/Reasoning-Stille bei den
                         // Goeran-Modellen): tickende Sekunden statt statischem Text, damit
                         // klar ist, dass die App lebt und NICHT die Verbindung abgebrochen ist.
-                        <ElapsedLabel style={styles.thinkingText} startedAt={thisTurnStartedAt} />
+                        <ElapsedLabel style={styles.thinkingText} startedAt={thisTurnStartedAt} waitMs={thisTurnWaitMs} queued={thisTurnQueued} />
                       ) : thisStatus ? (
                         <RotatingShimmerText messages={[thisStatus]} intervalMs={2000} style={styles.thinkingText} />
                       ) : listening ? (
                         <ShimmerText style={styles.thinkingText} durationMs={1400}>höre zu …</ShimmerText>
                       ) : (
-                        <ElapsedLabel style={styles.thinkingText} startedAt={thisTurnStartedAt} />
+                        <ElapsedLabel style={styles.thinkingText} startedAt={thisTurnStartedAt} waitMs={thisTurnWaitMs} queued={thisTurnQueued} />
                       )}
                     </View>
                   )
