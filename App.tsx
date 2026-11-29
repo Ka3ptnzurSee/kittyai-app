@@ -41,6 +41,7 @@ import Constants from "expo-constants";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
 import { Ionicons, preloadIcons } from "./icons";
+import LoginScreen from "./LoginScreen";
 import { preloadFonts } from "./fonts";
 import { perfAdd, perfEnd, perfStart, takePerfSamples, moduleStartedAt } from "./perf";
 import { ScrollPilot } from "./scrollPilot";
@@ -870,6 +871,11 @@ export default function App() {
   const [pluginsTab, setPluginsTab] = useState<"connectors" | "skills" | "agents" | "workflows" | "tasks">("connectors");
   const [meta, setMeta] = useState<{ connectors: Connector[]; skills: SkillMeta[]; agents: AgentMeta[]; workflows: WorkflowMeta[]; platforms: ConnectedPlatform[] }>({ connectors: [], skills: [], agents: [], workflows: [], platforms: [] });
   const [connectorsList, setConnectorsList] = useState<Connector[]>([]);
+  // Login-Screen: der Login-Browser laeuft auf dem Server, die App zeigt ihn per
+  // noVNC in einer WebView (Cookies entstehen dadurch serverseitig im Profil).
+  const [loginSessionState, setLoginSessionState] = useState<{ backend: string; title: string; url: string | null } | null>(null);
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [loginStatus, setLoginStatus] = useState<string | null>(null);
   const [connectorForm, setConnectorForm] = useState<{ name: string; agent: string; description: string }>({ name: "", agent: "", description: "" });
   const loadedRef = useRef(false);
   const chatsRef = useRef<Chat[]>([]);
@@ -2165,6 +2171,108 @@ export default function App() {
       // ignorieren
     }
     loadConnectorsList();
+  }
+
+  // --- Login-Screen (Remote-Browser) ---------------------------------------
+  // Plattformname aus dem Doctor -> Backend-Id des Login-Browsers. Muss zur
+  // Liste in login-browser.sh passen (serverseitig dieselbe Allowlist).
+  function loginBackendFor(name: string): string {
+    const n = name.toLowerCase().replace(/[^a-z]/g, "");
+    const map: Record<string, string> = {
+      instagram: "instagram",
+      paypal: "paypal",
+      reddit: "reddit",
+      kleinanzeigen: "kleinanzeigen",
+      linkedin: "linkedin",
+      xiaohongshu: "xiaohongshu",
+      rednote: "xiaohongshu",
+      steam: "steam",
+    };
+    return map[n] || "";
+  }
+
+  async function startLogin(backend: string, title: string) {
+    setLoginBusy(true);
+    setLoginStatus(null);
+    setLoginSessionState({ backend, title, url: null });
+    try {
+      const res = await fetch(`${serverUrl.replace(/\/+$/, "")}/api/login/start`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({ backend }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setLoginStatus(data.error || `Login-Browser konnte nicht starten (HTTP ${res.status})`);
+        setLoginSessionState(null);
+        return;
+      }
+      setLoginSessionState({ backend, title, url: `${serverUrl.replace(/\/+$/, "")}${data.url}` });
+      setLoginStatus("Verbunden. Anmelden, dann oben auf „Fertig“ — Cookies werden danach ins Backend-Profil geschrieben.");
+    } catch (e) {
+      setLoginStatus(`Netzwerkfehler: ${e instanceof Error ? e.message : String(e)}`);
+      setLoginSessionState(null);
+    } finally {
+      setLoginBusy(false);
+    }
+  }
+
+  async function finishLogin() {
+    if (!loginSessionState) return;
+    setLoginBusy(true);
+    setLoginStatus("Wird beendet und gesichert …");
+    try {
+      const res = await fetch(`${serverUrl.replace(/\/+$/, "")}/api/login/finish`, { method: "POST", headers: authHeaders() });
+      const data = await res.json();
+      if (data.ok) {
+        setLoginStatus(`${data.backend}: ${data.cookies} Cookies gesichert (${Math.round((data.bytes || 0) / 1024)} kB). Plattform-Status wird neu gemessen.`);
+        loadMeta();
+        setLoginSessionState(null);
+      } else {
+        setLoginStatus(`Nicht gesichert: ${data.error || data.output || `Exit-Code ${data.exitCode}`}`);
+      }
+    } catch (e) {
+      setLoginStatus(`Netzwerkfehler: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setLoginBusy(false);
+    }
+  }
+
+  async function cancelLogin() {
+    setLoginSessionState(null);
+    setLoginBusy(false);
+    setLoginStatus(null);
+    try {
+      await fetch(`${serverUrl.replace(/\/+$/, "")}/api/login/stop`, { method: "POST", headers: authHeaders() });
+    } catch {
+      // Session laeuft serverseitig ab; Fehler hier ist nicht kritisch
+    }
+  }
+
+  async function loginSendText(text: string) {
+    try {
+      const res = await fetch(`${serverUrl.replace(/\/+$/, "")}/api/login/type`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({ text }),
+      });
+      const data = await res.json();
+      if (!data.ok) setLoginStatus(`Eingabe nicht gesendet: ${data.error || "unbekannt"}`);
+    } catch (e) {
+      setLoginStatus(`Netzwerkfehler: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  async function loginSendKey(key: string) {
+    try {
+      await fetch(`${serverUrl.replace(/\/+$/, "")}/api/login/key`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({ key }),
+      });
+    } catch {
+      // ignorieren: naechster Tap geht wieder
+    }
   }
 
   useEffect(() => {
@@ -4745,16 +4853,31 @@ export default function App() {
           <Text style={styles.pluginsEmpty}>Status wird geladen …</Text>
         ) : (
           <View style={styles.metaList}>
-            {meta.platforms.map((p) => (
-              <View key={p.id} style={styles.metaCard}>
-                <View style={styles.metaCardHeader}>
-                  <Text style={styles.metaName}>{p.name}</Text>
-                  <View style={[styles.metaDot, { backgroundColor: platformDotColor(p) }]} />
+            {meta.platforms.map((p) => {
+              const backend = loginBackendFor(p.name);
+              return (
+                <View key={p.id} style={styles.metaCard}>
+                  <View style={styles.metaCardHeader}>
+                    <Text style={styles.metaName}>{p.name}</Text>
+                    <View style={[styles.metaDot, { backgroundColor: platformDotColor(p) }]} />
+                  </View>
+                  <Text style={styles.metaStatus}>{platformStatusLabel(p)}</Text>
+                  {p.detail ? <Text style={styles.metaDesc} numberOfLines={2}>{p.detail}</Text> : null}
+                  {backend ? (
+                    <Pressable
+                      onPress={() => startLogin(backend, p.name)}
+                      disabled={loginBusy}
+                      style={styles.loginBtn}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${p.name}: im Remote-Browser anmelden`}
+                    >
+                      <Ionicons name="log-in-outline" size={14} color={colors.accent} />
+                      <Text style={styles.loginBtnText}>{p.status === "ok" ? "Neu anmelden" : "Anmelden"}</Text>
+                    </Pressable>
+                  ) : null}
                 </View>
-                <Text style={styles.metaStatus}>{platformStatusLabel(p)}</Text>
-                {p.detail ? <Text style={styles.metaDesc} numberOfLines={2}>{p.detail}</Text> : null}
-              </View>
-            ))}
+              );
+            })}
           </View>
         )}
         <Text style={styles.pluginsSectionTitle}>Verfügbare Connectoren</Text>
@@ -5608,6 +5731,18 @@ export default function App() {
           </Pressable>
         </Pressable>
       </Modal>
+      {/* Login-Screen: Remote-Browser (noVNC) fuer Connectoren */}
+      <LoginScreen
+        visible={!!loginSessionState}
+        title={loginSessionState ? `Anmelden: ${loginSessionState.title}` : ""}
+        url={loginSessionState ? loginSessionState.url : null}
+        busy={loginBusy}
+        status={loginStatus}
+        onType={loginSendText}
+        onKey={loginSendKey}
+        onFinish={finishLogin}
+        onCancel={cancelLogin}
+      />
       {/* Geräte-Kopplung — erscheint ohne gültiges Geräte-Token */}
       <Modal visible={pairGate} transparent animationType="fade" onRequestClose={() => { /* erst nach Kopplung */ }}>
         <View style={styles.pairBackdrop}>
@@ -6049,6 +6184,20 @@ const styles = StyleSheet.create({
   metaStatus: { fontSize: 12, color: colors.muted, marginTop: 2, lineHeight: 16 },
   metaCron: { fontSize: 12, color: colors.accent, fontWeight: "700" },
   metaAgent: { fontSize: 12, color: colors.accent },
+  loginBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    gap: 6,
+    marginTop: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: colors.accent,
+  },
+  loginBtnPressed: { opacity: 0.6 },
+  loginBtnText: { fontSize: 12, fontWeight: "700", color: colors.accent },
   metaDot: { width: 9, height: 9, borderRadius: 5 },
   // Modell-Menü
   modelMenuItem: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 13, paddingHorizontal: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
