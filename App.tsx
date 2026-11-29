@@ -106,7 +106,7 @@ function ElapsedLabel({ style, startedAt }: { style?: TextStyle; startedAt?: num
   const sec = base ? Math.max(0, Math.floor((now - base) / 1000)) : tick;
   return (
     <Text style={style} numberOfLines={1}>
-      denkt nach · {sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m ${sec % 60}s`}
+      denkt nach · {sec < 60 ? `${sec}s` : sec < 3600 ? `${Math.floor(sec / 60)}m ${sec % 60}s` : `${Math.floor(sec / 3600)}h ${Math.floor((sec % 3600) / 60)}m`}
     </Text>
   );
 }
@@ -773,6 +773,9 @@ export default function App() {
   // zeigt die ECHTE Turn-Laufzeit statt ab Mount zu zählen. Die turnId hält neue Turns
   // auseinander: nur INNERHALB desselben Turns wird die Zeit monoton nach unten korrigiert.
   const [turnInfo, setTurnInfo] = useState<Record<string, { turnId: string; startedAt: number }>>({});
+  // Spiegel von busyChatIds für Funktionen, die nicht im Render-Kontext laufen
+  // (setTurnStart darf keinen Key für einen NICHT-busy Chat wieder anlegen).
+  const busyRef = useRef<Set<string>>(new Set());
   // Echter Verbrauch (aus der pi-Session-Datei, vom Provider gemeldet) + DeepSeek-Guthaben
   // (live aus api.deepseek.com/user/balance). Kein Schätzwert: siehe server/usage.js.
   type UsageTokens = { tokens: number; cost: number; turns: number; lastAt?: number };
@@ -1276,6 +1279,7 @@ export default function App() {
       const next = new Set(prev);
       if (busy) next.add(chatId);
       else next.delete(chatId);
+      busyRef.current = next;
       return next;
     });
     if (!busy) setTurnInfo((prev) => {
@@ -1299,6 +1303,7 @@ export default function App() {
   // wird die Startzeit nur nach FRÜHER korrigiert (nie nach später = nie rückwärts zählen);
   // eine andere turnId ist ein neuer Turn und wird immer übernommen.
   function setTurnStart(chatId: string, turnId: string | undefined, ageMs: number | undefined) {
+    if (!busyRef.current.has(chatId)) return; // Chat ist fertig -> keinen Key nachtragen
     const age = Number(ageMs);
     if (!Number.isFinite(age) || age < 0) return;
     const start = Date.now() - age;
@@ -1307,9 +1312,10 @@ export default function App() {
       const alt = prev[chatId];
       if (alt) {
         // Ohne turnId (Alt-Server/Proxy) wäre "" == "" ein falsches "gleicher Turn":
-        // dann immer übernehmen — nur bei ±2 s Toleranz nicht neu rendern.
+        // dann übernehmen, aber nie einen späteren Start (Sekunden liefen rückwärts).
         if (!id) {
           if (Math.abs(alt.startedAt - start) < 2000) return prev;
+          if (start > alt.startedAt) return prev;
           return { ...prev, [chatId]: { turnId: id, startedAt: start } };
         }
         if (alt.turnId !== id) return { ...prev, [chatId]: { turnId: id, startedAt: start } };
@@ -1318,6 +1324,12 @@ export default function App() {
       }
       return { ...prev, [chatId]: { turnId: id, startedAt: start } };
     });
+  }
+
+  // Eigener Send: die Laufzeit startet JETZT — ohne diesen Anker zeigte ein neuer Turn
+  // bei Sekunde 0 die Laufzeit des vorigen Turns (übrig gebliebener Key).
+  function setTurnStartLocal(chatId: string) {
+    setTurnInfo((prev) => ({ ...prev, [chatId]: { turnId: "", startedAt: Date.now() } }));
   }
 
   function persistStreamState(chatId: string) {
@@ -3747,6 +3759,7 @@ export default function App() {
     streamStateRef.current[chatId] = { turnId: "", lastSeq: 0, clientMessageId };
     persistStreamState(chatId);
     markBusy(chatId, true);
+    setTurnStartLocal(chatId);
     // Nach dem Senden zur letzten Nachricht scrollen (einmalig, nicht bei jedem Stream-Zeichen).
     setTimeout(() => {
       pilot.suppressMeasure(800);
