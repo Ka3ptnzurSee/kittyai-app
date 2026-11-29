@@ -769,9 +769,10 @@ export default function App() {
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [busyChatIds, setBusyChatIds] = useState<Set<string>>(() => new Set());
-  // Startzeitpunkt (ms) je Chat: Server-ageMs beim Anhängen/Resume → "denkt nach" zeigt
-  // die ECHTE Turn-Laufzeit statt ab Mount zu zählen.
-  const [turnStartedAt, setTurnStartedAt] = useState<Record<string, number>>({});
+  // Startzeitpunkt (turnId + ms) je Chat: Server-ageMs beim Anhängen/Resume → "denkt nach"
+  // zeigt die ECHTE Turn-Laufzeit statt ab Mount zu zählen. Die turnId hält neue Turns
+  // auseinander: nur INNERHALB desselben Turns wird die Zeit monoton nach unten korrigiert.
+  const [turnInfo, setTurnInfo] = useState<Record<string, { turnId: string; startedAt: number }>>({});
   // Echter Verbrauch (aus der pi-Session-Datei, vom Provider gemeldet) + DeepSeek-Guthaben
   // (live aus api.deepseek.com/user/balance). Kein Schätzwert: siehe server/usage.js.
   type UsageTokens = { tokens: number; cost: number; turns: number; lastAt?: number };
@@ -1265,7 +1266,7 @@ export default function App() {
   const requestedModel = activeChat?.model || chatModel;
   const activeModel = isModelDeactivated(requestedModel) ? fallbackModelKey() : requestedModel;
   const isThisChatBusy = activeChatId ? busyChatIds.has(activeChatId) : false;
-  const thisTurnStartedAt = activeChatId ? turnStartedAt[activeChatId] || 0 : 0;
+  const thisTurnStartedAt = activeChatId ? turnInfo[activeChatId]?.startedAt || 0 : 0;
   const thisThinking = activeChatId ? thinkingByChat[activeChatId] || "" : "";
   const thisStatus = activeChatId ? statusByChat[activeChatId] || "" : "";
 
@@ -1277,7 +1278,7 @@ export default function App() {
       else next.delete(chatId);
       return next;
     });
-    if (!busy) setTurnStartedAt((prev) => {
+    if (!busy) setTurnInfo((prev) => {
       if (!prev[chatId]) return prev;
       const next = { ...prev };
       delete next[chatId]; // Key entfernen statt 0 setzen: kein Wachstum pro Chat/Turn
@@ -1294,12 +1295,22 @@ export default function App() {
   // Turn-Startzeit aus dem Server-ageMs übernehmen — aber nur bei echter Abweichung:
   // der Busy-Poller läuft alle 3 s und würde sonst die 5,4k-Zeilen-App neu rendern
   // und die Sekundenanzeige durch Latenz-Jitter rückwärts springen lassen (Review 29.11.).
-  function setTurnStart(chatId: string, ageMs: number | undefined) {
-    const base = Date.now() - Math.max(0, Number(ageMs) || 0);
-    setTurnStartedAt((prev) => {
-      const alt = prev[chatId] || 0;
-      if (alt && Math.abs(alt - base) < 2000) return prev;
-      return { ...prev, [chatId]: base };
+  // Regeln: ohne gültiges ageMs bleibt der bekannte Wert stehen; INNERHALB eines Turns
+  // wird die Startzeit nur nach FRÜHER korrigiert (nie nach später = nie rückwärts zählen);
+  // eine andere turnId ist ein neuer Turn und wird immer übernommen.
+  function setTurnStart(chatId: string, turnId: string | undefined, ageMs: number | undefined) {
+    const age = Number(ageMs);
+    if (!Number.isFinite(age) || age < 0) return;
+    const start = Date.now() - age;
+    const id = String(turnId || "");
+    setTurnInfo((prev) => {
+      const alt = prev[chatId];
+      if (alt) {
+        if (alt.turnId !== id) return { ...prev, [chatId]: { turnId: id, startedAt: start } };
+        if (Math.abs(alt.startedAt - start) < 2000) return prev;
+        if (start > alt.startedAt) return prev; // gleicher Turn, späterer Start = Mess-Jitter
+      }
+      return { ...prev, [chatId]: { turnId: id, startedAt: start } };
     });
   }
 
@@ -1887,7 +1898,7 @@ export default function App() {
     if (state?.running) {
       abgleichGeprueftRef.current.delete(chatId); // nach dem Turn erneut prüfen dürfen
       markBusy(chatId, true);
-      setTurnStart(chatId, state.ageMs);
+      setTurnStart(chatId, state.turnId, state.ageMs);
       // Erst LIVE fortsetzen (Resume-Anker vorhanden): kein Laden, kein Pollen.
       if (await resumeLiveTurn(chatId)) return;
       // Kein Anker (fremder App-Lauf) → das Session-Polling holt die Antwort, sobald fertig.
@@ -2716,7 +2727,7 @@ export default function App() {
         }
         if (state.running && (state.idleMs ?? 0) < 300000) {
           leerRunden.delete(id);
-          setTurnStart(id, state.ageMs);
+          setTurnStart(id, state.turnId, state.ageMs);
           // HIER lag der Dauer-"Antwort wird geladen …"-Zustand: der Poller sah
           // running:true und wartete einfach weiter, statt den Stream anzuschließen.
           // Befund 27.11.2026 (nginx-Log: 13x turn-state in 45 s, kein chat/stream).
