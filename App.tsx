@@ -1306,6 +1306,12 @@ export default function App() {
     setTurnInfo((prev) => {
       const alt = prev[chatId];
       if (alt) {
+        // Ohne turnId (Alt-Server/Proxy) wäre "" == "" ein falsches "gleicher Turn":
+        // dann immer übernehmen — nur bei ±2 s Toleranz nicht neu rendern.
+        if (!id) {
+          if (Math.abs(alt.startedAt - start) < 2000) return prev;
+          return { ...prev, [chatId]: { turnId: id, startedAt: start } };
+        }
         if (alt.turnId !== id) return { ...prev, [chatId]: { turnId: id, startedAt: start } };
         if (Math.abs(alt.startedAt - start) < 2000) return prev;
         if (start > alt.startedAt) return prev; // gleicher Turn, späterer Start = Mess-Jitter
