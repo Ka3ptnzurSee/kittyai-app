@@ -89,7 +89,7 @@ export default function LoginScreen({ visible, title, url, busy, status, onType,
         </View>
 
         <View style={styles.screen}>
-          {url ? (
+          {url && allowUrl(url) && allowedOrigin ? (
             <>
               <WebView
                 ref={webRef}

@@ -7,12 +7,19 @@
 // (app/ui.js, core/rfb.js, …). Ergebnis im Handy: weisse Seite, keine Anmeldung
 // moeglich — obwohl der Browser auf dem Server lief.
 //
-// Sicherheit (Review-Runde 1): kein startsWith auf Roh-Strings, sondern echtes
-// URL-Parsing. Der Vergleich laeuft auf Origin + Pfad; Dot-Segmente (`..`,
-// `%2e%2e`), Backslashes, Zugangsdaten in der URL und fremde Schemata
-// (javascript:, data:) werden abgelehnt. Fehlt der Session-Ordner in der URL,
-// ist alles gesperrt (fail-closed).
-const TICKET_DIR = /^\/(?:kittyai\/)?login-browser\/[0-9a-f]{16,}\//i;
+// Sicherheit (Review-Runden 1+2): kein startsWith auf Roh-Strings, sondern
+// echtes URL-Parsing. Der Vergleich laeuft auf Origin + Pfad; Dot-Segmente
+// (`..`, `%2e%2e`, auch doppelt kodiert), Backslashes, Zugangsdaten in der URL
+// und fremde Schemata (javascript:, data:, file:) werden abgelehnt. Zusätzlich
+// werden Routing-Parameter abgewiesen, mit denen noVNC den Zielserver umbiegt
+// (host/port/encrypt/token im Query ODER Fragment) — noVNC liest beides aus und
+// der Server schreibt seine Parameter ins Fragment.
+// Fehlt der Session-Ordner in der URL, ist alles gesperrt (fail-closed).
+const TICKET_DIR = /^\/(?:kittyai\/)?login-browser\/[0-9a-f]{48}\//;
+
+// Parameter, die den Zielserver der VNC-Verbindung bestimmen. Im Fragment der
+// Sitzung stehen nur autoconnect/resize/reconnect/view_only/path/password.
+const DENY_PARAMS = new Set(["host", "port", "encrypt", "token", "ws", "socket", "url"]);
 
 function parseUrl(raw: string | null | undefined): URL | null {
   const s = String(raw || "").trim();
@@ -25,6 +32,44 @@ function parseUrl(raw: string | null | undefined): URL | null {
   } catch {
     return null;
   }
+}
+
+function hashParams(u: URL): URLSearchParams {
+  const raw = String(u.hash || "").replace(/^#/, "");
+  return new URLSearchParams(raw);
+}
+
+/** false, wenn Query/Fragment den Zielserver umbiegen koennten. */
+function safeParams(u: URL): boolean {
+  for (const p of [u.searchParams, hashParams(u)]) {
+    for (const [key, value] of p) {
+      const k = key.toLowerCase();
+      if (DENY_PARAMS.has(k)) return false;
+      if (k === "path") {
+        // websockify-Pfad ist relativ ("websockify"). Alles Absolute oder mit
+        // Dot-Segmenten wuerde aus der Sitzung herausfuehren.
+        const v = String(value).toLowerCase();
+        if (v.includes("://") || v.startsWith("/") || v.includes("..") || v.includes("\\")) return false;
+      }
+    }
+  }
+  return true;
+}
+
+/** Pfad bis zu 3× dekodieren (Ketten wie %252e%252e), "" bei kaputter Kodierung. */
+function deepDecode(pathname: string): string | null {
+  let path = pathname;
+  for (let i = 0; i < 3; i += 1) {
+    if (!/%[0-9a-f]{2}/i.test(path)) break;
+    try {
+      const next = decodeURIComponent(path);
+      if (next === path) break;
+      path = next;
+    } catch {
+      return null;
+    }
+  }
+  return path;
 }
 
 /** Ordner der Login-Sitzung als absolute URL mit Slash am Ende — "" wenn unbrauchbar. */
@@ -64,14 +109,15 @@ export function allowLoginUrl(url: string | null | undefined, candidate: string 
   const c = parseUrl(raw);
   if (!c) return false;
   if (c.origin !== dirUrl.origin) return false;
+  if (!safeParams(c)) return false;
 
-  let path: string;
-  try {
-    path = decodeURIComponent(c.pathname);
-  } catch {
-    return false; // kaputte Prozent-Kodierung
-  }
-  if (path.split("/").includes("..") || path.split("/").includes(".")) return false;
-  if (/%(2e|2f|5c)/i.test(c.pathname)) return false;
-  return path.startsWith(decodeURIComponent(dirUrl.pathname));
+  const path = deepDecode(c.pathname);
+  if (path === null || path.includes("\\")) return false;
+  // Kaputte Prozent-Kodierung (%ZZ, %C) nicht durchreichen: der Server wuerde
+  // anders dekodieren als die WebView — genau daraus entstehen Bypaesse.
+  if (/%[^0-9a-f]/i.test(path) || /%$/.test(path)) return false;
+  const segs = path.split("/");
+  if (segs.includes("..") || segs.includes(".")) return false;
+  // Vergleich doppelt: kodiert (wie gesendet) und dekodiert (wie der Server sieht).
+  return c.pathname.startsWith(dirUrl.pathname) && path.startsWith(decodeURIComponent(dirUrl.pathname));
 }
