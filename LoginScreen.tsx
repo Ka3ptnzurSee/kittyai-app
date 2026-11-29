@@ -15,6 +15,7 @@ import { WebView } from "react-native-webview";
 import { Ionicons } from "./icons";
 import { colors } from "./theme";
 import * as Clipboard from "expo-clipboard";
+import { allowLoginUrl } from "./lib/loginUrl";
 
 type Props = {
   visible: boolean;
@@ -41,12 +42,9 @@ export default function LoginScreen({ visible, title, url, busy, status, onType,
   const [loaded, setLoaded] = useState(false);
   const [secret, setSecret] = useState(true);
 
-  // Nur die eigene noVNC-Adresse dieser Session laden. Pfad-Pruefung allein
-  // reicht nicht: eine fremde Seite mit gleichem Pfad waere eine Phishing-Falle.
-  const allowedPrefix = url ? url.split(/[?#]/)[0] : "";
-  const allowUrl = (candidate: string) =>
-    Boolean(allowedPrefix) &&
-    (candidate === allowedPrefix || candidate.startsWith(`${allowedPrefix}?`) || candidate.startsWith(`${allowedPrefix}#`) || candidate.startsWith(`${allowedPrefix}/`));
+  // Nur den Session-Ordner dieser Login-Sitzung laden: /login-browser/<ticket>/…
+  // Details und Begruendung: lib/loginUrl.ts (dort auch getestet).
+  const allowUrl = (candidate: string) => allowLoginUrl(url, candidate);
 
   useEffect(() => {
     if (!visible) {
