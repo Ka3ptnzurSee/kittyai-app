@@ -873,7 +873,7 @@ export default function App() {
   const [connectorsList, setConnectorsList] = useState<Connector[]>([]);
   // Login-Screen: der Login-Browser laeuft auf dem Server, die App zeigt ihn per
   // noVNC in einer WebView (Cookies entstehen dadurch serverseitig im Profil).
-  const [loginSessionState, setLoginSessionState] = useState<{ backend: string; title: string; url: string | null } | null>(null);
+  const [loginSessionState, setLoginSessionState] = useState<{ backend: string; title: string; url: string | null; ticket: string | null } | null>(null);
   const [loginBusy, setLoginBusy] = useState(false);
   const [loginStatus, setLoginStatus] = useState<string | null>(null);
   const [connectorForm, setConnectorForm] = useState<{ name: string; agent: string; description: string }>({ name: "", agent: "", description: "" });
@@ -2191,10 +2191,17 @@ export default function App() {
     return map[n] || "";
   }
 
+  // Steuernde Login-Aufrufe muessen das Session-Ticket mitschicken: der Server
+  // prueft Ticket + gleichen Client, damit niemand Fremdes in den Login-Browser tippt.
+  function loginHeaders(): Record<string, string> {
+    const t = loginSessionState && loginSessionState.ticket;
+    return { "Content-Type": "application/json", ...authHeaders(), ...(t ? { "X-Login-Ticket": t } : {}) };
+  }
+
   async function startLogin(backend: string, title: string) {
     setLoginBusy(true);
     setLoginStatus(null);
-    setLoginSessionState({ backend, title, url: null });
+    setLoginSessionState({ backend, title, url: null, ticket: null });
     try {
       const res = await fetch(`${serverUrl.replace(/\/+$/, "")}/api/login/start`, {
         method: "POST",
@@ -2207,7 +2214,13 @@ export default function App() {
         setLoginSessionState(null);
         return;
       }
-      setLoginSessionState({ backend, title, url: `${serverUrl.replace(/\/+$/, "")}${data.url}` });
+      const rel = String(data.url || "");
+      if (!rel.startsWith("/login-browser/")) {
+        setLoginStatus("Unerwartete Adresse vom Server -- abgebrochen");
+        setLoginSessionState(null);
+        return;
+      }
+      setLoginSessionState({ backend, title, url: `${serverUrl.replace(/\/+$/, "")}${rel}`, ticket: String(data.ticket || "") });
       setLoginStatus("Verbunden. Anmelden, dann oben auf „Fertig“ — Cookies werden danach ins Backend-Profil geschrieben.");
     } catch (e) {
       setLoginStatus(`Netzwerkfehler: ${e instanceof Error ? e.message : String(e)}`);
@@ -2222,28 +2235,33 @@ export default function App() {
     setLoginBusy(true);
     setLoginStatus("Wird beendet und gesichert …");
     try {
-      const res = await fetch(`${serverUrl.replace(/\/+$/, "")}/api/login/finish`, { method: "POST", headers: authHeaders() });
+      const res = await fetch(`${serverUrl.replace(/\/+$/, "")}/api/login/finish`, { method: "POST", headers: loginHeaders() });
       const data = await res.json();
       if (data.ok) {
         setLoginStatus(`${data.backend}: ${data.cookies} Cookies gesichert (${Math.round((data.bytes || 0) / 1024)} kB). Plattform-Status wird neu gemessen.`);
         loadMeta();
         setLoginSessionState(null);
       } else {
+        // Server-seitig ist die Session jetzt weg: WebView abschalten, sonst
+        // reconnectet sie endlos gegen ein totes Ticket. Fehlertext bleibt stehen.
         setLoginStatus(`Nicht gesichert: ${data.error || data.output || `Exit-Code ${data.exitCode}`}`);
+        setLoginSessionState((s) => (s ? { ...s, url: null, ticket: null } : s));
       }
     } catch (e) {
       setLoginStatus(`Netzwerkfehler: ${e instanceof Error ? e.message : String(e)}`);
+      setLoginSessionState((s) => (s ? { ...s, url: null, ticket: null } : s));
     } finally {
       setLoginBusy(false);
     }
   }
 
   async function cancelLogin() {
+    const headers = loginHeaders();
     setLoginSessionState(null);
     setLoginBusy(false);
     setLoginStatus(null);
     try {
-      await fetch(`${serverUrl.replace(/\/+$/, "")}/api/login/stop`, { method: "POST", headers: authHeaders() });
+      await fetch(`${serverUrl.replace(/\/+$/, "")}/api/login/stop`, { method: "POST", headers });
     } catch {
       // Session laeuft serverseitig ab; Fehler hier ist nicht kritisch
     }
@@ -2253,7 +2271,7 @@ export default function App() {
     try {
       const res = await fetch(`${serverUrl.replace(/\/+$/, "")}/api/login/type`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...authHeaders() },
+        headers: loginHeaders(),
         body: JSON.stringify({ text }),
       });
       const data = await res.json();
@@ -2267,7 +2285,7 @@ export default function App() {
     try {
       await fetch(`${serverUrl.replace(/\/+$/, "")}/api/login/key`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...authHeaders() },
+        headers: loginHeaders(),
         body: JSON.stringify({ key }),
       });
     } catch {

@@ -39,6 +39,14 @@ const QUICK_KEYS: { key: string; label: string }[] = [
 export default function LoginScreen({ visible, title, url, busy, status, onType, onKey, onFinish, onCancel }: Props) {
   const [text, setText] = useState("");
   const [loaded, setLoaded] = useState(false);
+  const [secret, setSecret] = useState(true);
+
+  // Nur die eigene noVNC-Adresse dieser Session laden. Pfad-Pruefung allein
+  // reicht nicht: eine fremde Seite mit gleichem Pfad waere eine Phishing-Falle.
+  const allowedPrefix = url ? url.split(/[?#]/)[0] : "";
+  const allowUrl = (candidate: string) =>
+    Boolean(allowedPrefix) &&
+    (candidate === allowedPrefix || candidate.startsWith(`${allowedPrefix}?`) || candidate.startsWith(`${allowedPrefix}#`) || candidate.startsWith(`${allowedPrefix}/`));
 
   useEffect(() => {
     if (!visible) {
@@ -93,7 +101,7 @@ export default function LoginScreen({ visible, title, url, busy, status, onType,
                 onLoadEnd={() => setLoaded(true)}
                 // Nur eigene Verbindung zulassen: noVNC laedt ausschliesslich
                 // Assets und den WebSocket dieser Session.
-                onShouldStartLoadWithRequest={(r) => r.url.startsWith(url.split("?")[0]) || r.url.includes("/login-browser/")}
+                onShouldStartLoadWithRequest={(r) => allowUrl(r.url)}
               />
               {!loaded ? (
                 <View style={styles.loading}>
@@ -120,11 +128,19 @@ export default function LoginScreen({ visible, title, url, busy, status, onType,
               placeholderTextColor={colors.muted}
               autoCapitalize="none"
               autoCorrect={false}
-              secureTextEntry={false}
+              secureTextEntry={secret}
               returnKeyType="send"
               onSubmitEditing={sendText}
               accessibilityLabel="Text fuer das Remote-Fenster"
             />
+            <Pressable
+              onPress={() => setSecret((v) => !v)}
+              style={styles.chip}
+              accessibilityRole="button"
+              accessibilityLabel={secret ? "Eingabe sichtbar machen" : "Eingabe verbergen"}
+            >
+              <Ionicons name={secret ? "eye-off-outline" : "eye-outline"} size={16} color={colors.text} />
+            </Pressable>
             <Pressable onPress={sendText} style={styles.sendBtn} accessibilityRole="button" accessibilityLabel="Text senden">
               <Ionicons name="arrow-up" size={18} color={colors.surface} />
             </Pressable>
