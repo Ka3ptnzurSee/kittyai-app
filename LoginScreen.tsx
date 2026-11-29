@@ -9,13 +9,13 @@
 // ueber das Feld unten -> POST /api/login/type -> xdotool type im Login-Display.
 // Grund: die iOS-Bildschirmtastatur im Canvas liefert keine Sondertasten/Dead-Keys;
 // Passwort und OTP sollen nicht getippt werden muessen.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { WebView } from "react-native-webview";
 import { Ionicons } from "./icons";
 import { colors } from "./theme";
 import * as Clipboard from "expo-clipboard";
-import { allowLoginUrl } from "./lib/loginUrl";
+import { allowLoginUrl, loginAllowedOrigin } from "./lib/loginUrl";
 
 type Props = {
   visible: boolean;
@@ -45,6 +45,10 @@ export default function LoginScreen({ visible, title, url, busy, status, onType,
   // Nur den Session-Ordner dieser Login-Sitzung laden: /login-browser/<ticket>/…
   // Details und Begruendung: lib/loginUrl.ts (dort auch getestet).
   const allowUrl = (candidate: string) => allowLoginUrl(url, candidate);
+  // originWhitelist statt "*": sonst ist die WebView-Policy selbst offen und die
+  // Freigabe haengt allein an onShouldStartLoadWithRequest.
+  const webRef = useRef<WebView>(null);
+  const allowedOrigin = loginAllowedOrigin(url);
 
   useEffect(() => {
     if (!visible) {
@@ -88,9 +92,10 @@ export default function LoginScreen({ visible, title, url, busy, status, onType,
           {url ? (
             <>
               <WebView
+                ref={webRef}
                 source={{ uri: url }}
                 style={styles.web}
-                originWhitelist={["*"]}
+                originWhitelist={allowedOrigin ? [allowedOrigin] : []}
                 javaScriptEnabled
                 domStorageEnabled
                 allowsInlineMediaPlayback
@@ -100,6 +105,12 @@ export default function LoginScreen({ visible, title, url, busy, status, onType,
                 // Nur eigene Verbindung zulassen: noVNC laedt ausschliesslich
                 // Assets und den WebSocket dieser Session.
                 onShouldStartLoadWithRequest={(r) => allowUrl(r.url)}
+                // Android-Fallback: der WebViewClient laedt nach 250 ms ohne
+                // JS-Antwort ungeprueft weiter. Deshalb hier zusaetzlich hart
+                // stoppen, wenn die Ziel-URL ausserhalb der Sitzung liegt.
+                onNavigationStateChange={(nav) => {
+                  if (nav?.url && !allowUrl(nav.url)) webRef.current?.stopLoading();
+                }}
               />
               {!loaded ? (
                 <View style={styles.loading}>
