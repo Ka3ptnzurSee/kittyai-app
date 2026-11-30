@@ -456,44 +456,40 @@ export function SkiSkillsCard({ ski }: { ski: any }) {
       </Section>
     );
   }
+  const v = ski.vergleich || {};
+  const perz = v.perzentile || {};
+  const pisten: any[] = Array.isArray(v.pisten) ? v.pisten : [];
+  const faktoren: any[] = Array.isArray(v.faktoren) ? v.faktoren : [];
+  const voraussetzungen: string[] = Array.isArray(v.voraussetzungen) ? v.voraussetzungen : [];
   const lsi = Number(ski.ski_lsi);
   const ziel = Number(ski.ski_lsi_ziel || 95);
-  const spanne = 110; // Balken bis 110 % Seitenverhaeltnis
+  const spanne = 110;
   const tone = isFinite(lsi) && lsi >= ziel ? colors.success : colors.warning;
-  const verlauf: any[] = Array.isArray(ski.verlauf) ? ski.verlauf : [];
-  const iqWerte = verlauf.map((v) => (v?.iq != null ? Number(v.iq) : null));
-  const turnTypes: any[] = Array.isArray(ski.turn_types) ? ski.turn_types.slice(0, 3) : [];
-  const defizite: string[] = Array.isArray(ski.defizite) ? ski.defizite : [];
-  const hinweise: string[] = Array.isArray(ski.hinweise) ? ski.hinweise : [];
-  const zielDatum = ski.ziel_datum
-    ? new Date(String(ski.ziel_datum) + "T00:00:00").toLocaleDateString("de-DE", {
-        day: "2-digit", month: "2-digit", year: "numeric",
-      })
-    : null;
+  const iqMedian = Number(ski.turn_iq_median);
+  const iqBest = Number(ski.turn_iq_best);
+
   return (
-    <Section
-      title={`Ski-Skills (CARV)${zielDatum ? " · Ski-Ziel " + zielDatum : ""}`}
-    >
+    <Section title="Ski-Skills (CARV) · Auswertung, kein Freigabe-Test">
+      {/* Wogegen gemessen wird */}
       <View style={styles.tileGrid}>
         <Tile
-          label="Ski-LSI"
-          value={fmtPct(lsi)}
-          tone={tone}
-          sub={`vor OP · min ${nf(ski.ski_lsi_min, 1)} %`}
+          label="Turn-IQ Referenz"
+          value={nf(iqMedian, 1)}
+          sub={v.referenz ? String(v.referenz) : "vor der OP"}
         />
         <Tile
-          label="Turn-IQ"
-          value={nf(ski.turn_iq_median, 0)}
-          sub={`Median · Best ${nf(ski.turn_iq_best, 0)}`}
+          label="Bestwert"
+          value={nf(iqBest, 1)}
+          sub={perz.global != null ? `Perzentil ${perz.global} global` : "CARV-Bestwert"}
         />
         <Tile
-          label="Sessions seit OP"
-          value={String(ski.sessions_nach_op ?? 0)}
-          sub={`${nf(ski.sessions_gesamt)} gesamt · ${nf(ski.turns)} Turns`}
+          label="Sessions"
+          value={`${nf(ski.sessions_nach_op)} / ${nf(ski.sessions_gesamt)}`}
+          sub="nach OP / gesamt"
         />
       </View>
 
-      {/* Seitenvergleich: OP-Seite gegen Gegenseite, Ziellinie = Reha-Ziel */}
+      {/* Seitenvergleich = Ski-Pendant zum Kraft-LSI */}
       <View style={styles.skiBarRow}>
         <Text style={styles.skiBarLabel}>rechts/links (OP: {ski.op_side || "rechts"})</Text>
         <View style={styles.skiBarTrack}>
@@ -505,48 +501,60 @@ export function SkiSkillsCard({ ski }: { ski: any }) {
           />
           <View style={[styles.skiBarMarker, { left: `${(ziel / spanne) * 100}%` }]} />
         </View>
-        <Text style={styles.skiBarValue}>{fmtPct(lsi)}</Text>
+        <Text style={styles.skiBarValue}>{nf(lsi, 1)} %</Text>
       </View>
 
-      <View style={styles.tileGrid}>
-        <Tile label="Carving" value={fmtPct(ski.carving_pct)} sub="Anteil geschnittener Schwünge" />
-        <Tile
-          label="Pflug"
-          value={fmtPct(ski.plough_pct)}
-          tone={Number(ski.plough_pct) > 15 ? colors.warning : undefined}
-          sub="hoch = Technik bricht ein"
-        />
-        <Tile label="Tiefschnee" value={fmtPct(ski.powder_pct)} sub="variable Verhältnisse" />
-      </View>
-
-      {turnTypes.length ? (
+      {/* Vergleich nach Piste - Eis-Anteil macht Pisten nicht vergleichbar */}
+      {pisten.length ? (
         <View style={styles.skiTech}>
-          {turnTypes.map((t, i) => (
+          <Text style={styles.skiBarLabel}>Vergleich nach Piste (Eis-Anteil beachten)</Text>
+          {pisten.map((p, i) => (
             <View key={i} style={styles.skiTechRow}>
-              <Text style={styles.skiTechName}>{t.name}</Text>
-              <Text style={styles.skiTechVal}>{nf(t.iq, 0)}</Text>
+              <Text style={styles.skiTechName}>
+                {p.name}
+                {p.vergleichbar ? "" : "  ⚠"}
+              </Text>
+              <Text style={styles.skiTechVal}>
+                IQ {nf(p.turn_iq, 1)} · {nf(p.ice_pct, 0)} % Eis
+              </Text>
+            </View>
+          ))}
+          <Text style={styles.hint}>
+            ⚠ = Eis-Anteil weicht über 10 Punkte von der Referenzpiste ab. Dann misst der
+            Turn-IQ das Gelände, nicht die Technik.
+          </Text>
+        </View>
+      ) : null}
+
+      {/* Woraus der Turn-IQ kommt */}
+      {faktoren.length ? (
+        <View style={styles.skiTech}>
+          <Text style={styles.skiBarLabel}>Was den Turn-IQ treibt (Korrelation)</Text>
+          {faktoren.map((f, i) => (
+            <View key={i} style={styles.skiTechRow}>
+              <Text style={styles.skiTechName}>{f.name}</Text>
+              <Text style={styles.skiTechVal}>
+                {nf(f.wert, 2)} · r {nf(f.corr, 2)}
+              </Text>
             </View>
           ))}
         </View>
       ) : null}
 
-      {iqWerte.length >= 2 ? (
+      {/* Bedingungen für einen fairen Vergleich */}
+      {voraussetzungen.length ? (
         <View style={styles.skiTech}>
-          <Text style={styles.skiBarLabel}>Turn-IQ letzte Sessions</Text>
-          <Sparkline values={iqWerte} color={colors.accent} height={40} />
+          <Text style={styles.skiBarLabel}>Was eine vergleichbare Session braucht</Text>
+          {voraussetzungen.map((t, i) => (
+            <Text key={i} style={styles.hint}>
+              {i + 1}. {t}
+            </Text>
+          ))}
         </View>
       ) : null}
 
-      {defizite.map((d, i) => (
-        <Text key={"d" + i} style={styles.hint}>• {d}</Text>
-      ))}
-      {hinweise.map((h, i) => (
-        <Text key={"h" + i} style={[styles.hint, { color: colors.text }]}>› {h}</Text>
-      ))}
       <Text style={styles.hint}>
-        CARV liefert Turn-IQ und links/rechts getrennt ({nf(ski.tage)} Skitage, {nf(ski.km, 1)} km,{" "}
-        {nf(ski.hoch)} Hm). Der Seitenvergleich ist die Ski-Variante des Kraft-LSI — Ziel{" "}
-        {fmtPct(ziel)}.
+        {v.basis || "Turn-IQ ist ein Technik-Score."} Quelle: CARV-Dumps (read-only).
       </Text>
     </Section>
   );
@@ -651,9 +659,6 @@ function HeuteView({ data, onCheckin, onFunktion, onEintrag, busy }: {
           </Text>
         </Section>
       ) : null}
-
-      {/* Ski-Skills: CARV-Referenz vor der OP + Messung danach */}
-      <SkiSkillsCard ski={s.ski} />
 
       {/* Kennzahlen: nur was nicht schon in den Wellness-Kacheln steht */}
       <Section title="Belastung & Symmetrie">
@@ -1099,6 +1104,9 @@ function VerlaufView({ data }: { data: ComebackData }) {
           ))}
         </Section>
       ) : null}
+
+      {/* Ski-Skills gehoeren in die Auswertung, nicht auf die Startseite (Per 30.11.). */}
+      <SkiSkillsCard ski={data.state?.ski} />
     </View>
   );
 }

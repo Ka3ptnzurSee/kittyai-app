@@ -74,3 +74,40 @@ test("Prozent-Anteile liegen zwischen 0 und 100", () => {
     assert.ok(ski[key] >= 0 && ski[key] <= 100, `${key} ausserhalb 0..100: ${ski[key]}`);
   }
 });
+
+test("vergleich nennt Pisten, Hebel und die Bedingungen fuer einen fairen Vergleich", () => {
+  const v = ski.vergleich;
+  assert.ok(v, "state.ski.vergleich fehlt");
+  assert.equal(typeof v.basis, "string");
+  assert.ok(v.referenz.length > 0);
+
+  assert.ok(Array.isArray(v.pisten) && v.pisten.length >= 1);
+  for (const p of v.pisten) {
+    assert.equal(typeof p.name, "string");
+    assert.equal(typeof p.turn_iq, "number");
+    assert.equal(typeof p.ice_pct, "number");
+    assert.equal(typeof p.vergleichbar, "boolean", "vergleichbar fehlt (Eis-Anteil)");
+  }
+  // Genau die Pisten mit stark abweichendem Eis-Anteil sind nicht vergleichbar.
+  const ref = v.pisten.find((p: any) => p.name === v.referenz_piste) ?? v.pisten[0];
+  for (const p of v.pisten) {
+    assert.equal(p.vergleichbar, Math.abs(p.ice_pct - ref.ice_pct) <= 10, `${p.name}: Flag falsch`);
+  }
+
+  assert.ok(Array.isArray(v.faktoren) && v.faktoren.length >= 1);
+  for (const f of v.faktoren) {
+    assert.ok(f.name.length > 0 && !f.name.includes("_"), `roher Faktor-Key: ${f.name}`);
+    assert.ok(Math.abs(f.corr) >= 0.6, `${f.name}: unter der 0,6-Schwelle`);
+  }
+
+  assert.ok(Array.isArray(v.voraussetzungen) && v.voraussetzungen.length === 5);
+  assert.ok(v.voraussetzungen.some((t: string) => t.includes("Eis")));
+  assert.ok(v.voraussetzungen.some((t: string) => t.includes("Freigabe")));
+});
+
+test("Ski ist als Auswertung markiert, nicht als Freigabe", () => {
+  // Die Karte titelt 'Auswertung, kein Freigabe-Test' - der Zustand darf nicht
+  // so tun, als waere Ski-LSI eine Freigabe.
+  assert.equal(typeof ski.ski_lsi_erreicht, "boolean");
+  assert.ok(!("freigabe" in ski));
+});
