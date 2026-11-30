@@ -444,6 +444,109 @@ function Erklaerungen({ texte }: { texte: Record<string, string> }) {
   );
 }
 
+/** Ski-Skills aus CARV: Seitenvergleich (OP-Seite), Turn-Niveau, Technik-Anteile.
+ *  Quelle ist der Reha-Zustand (state.ski) - CARV-Sessions vor der OP sind die
+ *  Referenz, jede Session danach wird dagegen gemessen. */
+function SkiSkillsCard({ ski }: { ski: any }) {
+  if (!ski || !ski.verfuegbar) {
+    return (
+      <Section title="Ski-Skills (CARV)">
+        <Text style={styles.hint}>{ski?.grund || "Keine CARV-Daten gefunden."}</Text>
+      </Section>
+    );
+  }
+  const lsi = Number(ski.ski_lsi);
+  const ziel = Number(ski.ski_lsi_ziel || 95);
+  const spanne = 110; // Balken bis 110 % Seitenverhaeltnis
+  const tone = isFinite(lsi) && lsi >= ziel ? colors.success : colors.warning;
+  const verlauf: any[] = Array.isArray(ski.verlauf) ? ski.verlauf : [];
+  const iqWerte = verlauf.map((v) => (v?.iq != null ? Number(v.iq) : null));
+  const turnTypes: any[] = Array.isArray(ski.turn_types) ? ski.turn_types.slice(0, 3) : [];
+  const defizite: string[] = Array.isArray(ski.defizite) ? ski.defizite : [];
+  const hinweise: string[] = Array.isArray(ski.hinweise) ? ski.hinweise : [];
+  const zielDatum = ski.ziel_datum ? dayShort(ski.ziel_datum) : null;
+  return (
+    <Section
+      title={`Ski-Skills (CARV)${zielDatum ? " · Ski-Ziel " + zielDatum : ""}`}
+    >
+      <View style={styles.tileGrid}>
+        <Tile
+          label="Ski-LSI"
+          value={fmtPct(lsi)}
+          tone={tone}
+          sub={`vor OP · min ${fmtPct(ski.ski_lsi_min)}`}
+        />
+        <Tile
+          label="Turn-IQ"
+          value={nf(ski.turn_iq_median, 0)}
+          sub={`Median · Best ${nf(ski.turn_iq_best, 0)}`}
+        />
+        <Tile
+          label="Sessions seit OP"
+          value={String(ski.sessions_nach_op ?? 0)}
+          sub={`${nf(ski.sessions_gesamt)} gesamt · ${nf(ski.turns)} Turns`}
+        />
+      </View>
+
+      {/* Seitenvergleich: OP-Seite gegen Gegenseite, Ziellinie = Reha-Ziel */}
+      <View style={styles.skiBarRow}>
+        <Text style={styles.skiBarLabel}>rechts/links (OP: {ski.op_side || "rechts"})</Text>
+        <View style={styles.skiBarTrack}>
+          <View
+            style={[
+              styles.skiBarFill,
+              { width: `${Math.max(0, Math.min(100, (lsi / spanne) * 100))}%`, backgroundColor: tone },
+            ]}
+          />
+          <View style={[styles.skiBarMarker, { left: `${(ziel / spanne) * 100}%` }]} />
+        </View>
+        <Text style={styles.skiBarValue}>{fmtPct(lsi)}</Text>
+      </View>
+
+      <View style={styles.tileGrid}>
+        <Tile label="Carving" value={fmtPct(ski.carving_pct)} sub="Anteil geschnittener Schwünge" />
+        <Tile
+          label="Pflug"
+          value={fmtPct(ski.plough_pct)}
+          tone={Number(ski.plough_pct) > 15 ? colors.warning : undefined}
+          sub="hoch = Technik bricht ein"
+        />
+        <Tile label="Tiefschnee" value={fmtPct(ski.powder_pct)} sub="variable Verhältnisse" />
+      </View>
+
+      {turnTypes.length ? (
+        <View style={styles.skiTech}>
+          {turnTypes.map((t, i) => (
+            <View key={i} style={styles.skiTechRow}>
+              <Text style={styles.skiTechName}>{t.name}</Text>
+              <Text style={styles.skiTechVal}>{nf(t.iq, 0)}</Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
+
+      {iqWerte.length >= 2 ? (
+        <View style={styles.skiTech}>
+          <Text style={styles.skiBarLabel}>Turn-IQ letzte Sessions</Text>
+          <Sparkline values={iqWerte} color={colors.accent} height={40} />
+        </View>
+      ) : null}
+
+      {defizite.map((d, i) => (
+        <Text key={"d" + i} style={styles.hint}>• {d}</Text>
+      ))}
+      {hinweise.map((h, i) => (
+        <Text key={"h" + i} style={[styles.hint, { color: colors.text }]}>› {h}</Text>
+      ))}
+      <Text style={styles.hint}>
+        CARV liefert Turn-IQ und links/rechts getrennt ({nf(ski.tage)} Skitage, {nf(ski.km, 1)} km,{" "}
+        {nf(ski.hoch)} Hm). Der Seitenvergleich ist die Ski-Variante des Kraft-LSI — Ziel{" "}
+        {fmtPct(ziel)}.
+      </Text>
+    </Section>
+  );
+}
+
 function HeuteView({ data, onCheckin, onFunktion, onEintrag, busy }: {
   data: ComebackData;
   onCheckin: (p: { pain?: number; swelling?: number; note?: string; date?: string }) => void;
@@ -543,6 +646,9 @@ function HeuteView({ data, onCheckin, onFunktion, onEintrag, busy }: {
           </Text>
         </Section>
       ) : null}
+
+      {/* Ski-Skills: CARV-Referenz vor der OP + Messung danach */}
+      <SkiSkillsCard ski={s.ski} />
 
       {/* Kennzahlen: nur was nicht schon in den Wellness-Kacheln steht */}
       <Section title="Belastung & Symmetrie">
@@ -1787,6 +1893,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
   progressTrack: { height: 8, borderRadius: 4, backgroundColor: colors.surface2, overflow: "hidden", marginTop: 6 },
+  skiBarRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 4 },
+  skiBarLabel: { color: colors.muted, fontSize: 12, width: 150 },
+  skiBarTrack: { flex: 1, height: 8, borderRadius: 4, backgroundColor: colors.surface2, overflow: "hidden" },
+  skiBarFill: { height: 8, borderRadius: 4 },
+  skiBarMarker: { position: "absolute", top: -2, bottom: -2, width: 2, backgroundColor: colors.text, opacity: 0.55 },
+  skiBarValue: { color: colors.text, fontSize: 13, fontWeight: "700", width: 46, textAlign: "right" },
+  skiTech: { gap: 4 },
+  skiTechRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  skiTechName: { color: colors.text, fontSize: 13 },
+  skiTechVal: { color: colors.muted, fontSize: 13, fontWeight: "700" },
   progressFill: { height: 8, borderRadius: 4 },
   btnGhost: {
     paddingVertical: 9,
