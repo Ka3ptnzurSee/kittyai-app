@@ -44,8 +44,7 @@ function nf(v: number | null | undefined, digits = 0): string {
 
 function fmtPct(v: number | null | undefined): string {
   if (typeof v !== "number" || !isFinite(v)) return "–";
-  // Unter 10 Prozent eine Nachkommastelle, sonst reicht die ganze Zahl.
-  return (Math.abs(v) < 10 ? v.toFixed(1) : String(Math.round(v))) + " %";
+  return Math.round(v) + " %";
 }
 
 function fmtMinutes(sec: number | null | undefined): string {
@@ -441,121 +440,6 @@ function Erklaerungen({ texte }: { texte: Record<string, string> }) {
             </View>
           );
         })}
-    </Section>
-  );
-}
-
-/** Ski-Skills aus CARV: Seitenvergleich (OP-Seite), Turn-Niveau, Technik-Anteile.
- *  Quelle ist der Reha-Zustand (state.ski) - CARV-Sessions vor der OP sind die
- *  Referenz, jede Session danach wird dagegen gemessen. */
-export function SkiSkillsCard({ ski }: { ski: any }) {
-  if (!ski || !ski.verfuegbar) {
-    return (
-      <Section title="Ski-Skills (CARV)">
-        <Text style={styles.hint}>{ski?.grund || "Keine CARV-Daten gefunden."}</Text>
-      </Section>
-    );
-  }
-  const v = ski.vergleich || {};
-  const perz = v.perzentile || {};
-  const pisten: any[] = Array.isArray(v.pisten) ? v.pisten : [];
-  const faktoren: any[] = Array.isArray(v.faktoren) ? v.faktoren : [];
-  const voraussetzungen: string[] = Array.isArray(v.voraussetzungen) ? v.voraussetzungen : [];
-  const lsi = Number(ski.ski_lsi);
-  const ziel = Number(ski.ski_lsi_ziel || 95);
-  const spanne = 110;
-  const tone = isFinite(lsi) && lsi >= ziel ? colors.success : colors.warning;
-  const iqMedian = Number(ski.turn_iq_median);
-  const iqBest = Number(ski.turn_iq_best);
-
-  return (
-    <Section title="Ski-Skills (CARV) · Auswertung, kein Freigabe-Test">
-      {/* Wogegen gemessen wird */}
-      <View style={styles.tileGrid}>
-        <Tile
-          label="Turn-IQ Referenz"
-          value={nf(iqMedian, 1)}
-          sub={v.referenz ? String(v.referenz) : "vor der OP"}
-        />
-        <Tile
-          label="Bestwert"
-          value={nf(iqBest, 1)}
-          sub={perz.global != null ? `Perzentil ${perz.global} global` : "CARV-Bestwert"}
-        />
-        <Tile
-          label="Sessions"
-          value={`${nf(ski.sessions_nach_op)} / ${nf(ski.sessions_gesamt)}`}
-          sub="nach OP / gesamt"
-        />
-      </View>
-
-      {/* Seitenvergleich = Ski-Pendant zum Kraft-LSI */}
-      <View style={styles.skiBarRow}>
-        <Text style={styles.skiBarLabel}>rechts/links (OP: {ski.op_side || "rechts"})</Text>
-        <View style={styles.skiBarTrack}>
-          <View
-            style={[
-              styles.skiBarFill,
-              { width: `${Math.max(0, Math.min(100, (lsi / spanne) * 100))}%`, backgroundColor: tone },
-            ]}
-          />
-          <View style={[styles.skiBarMarker, { left: `${(ziel / spanne) * 100}%` }]} />
-        </View>
-        <Text style={styles.skiBarValue}>{nf(lsi, 1)} %</Text>
-      </View>
-
-      {/* Vergleich nach Piste - Eis-Anteil macht Pisten nicht vergleichbar */}
-      {pisten.length ? (
-        <View style={styles.skiTech}>
-          <Text style={styles.skiBarLabel}>Vergleich nach Piste (Eis-Anteil beachten)</Text>
-          {pisten.map((p, i) => (
-            <View key={i} style={styles.skiTechRow}>
-              <Text style={styles.skiTechName}>
-                {p.name}
-                {p.vergleichbar ? "" : "  ⚠"}
-              </Text>
-              <Text style={styles.skiTechVal}>
-                IQ {nf(p.turn_iq, 1)} · {nf(p.ice_pct, 0)} % Eis
-              </Text>
-            </View>
-          ))}
-          <Text style={styles.hint}>
-            ⚠ = Eis-Anteil weicht über 10 Punkte von der Referenzpiste ab. Dann misst der
-            Turn-IQ das Gelände, nicht die Technik.
-          </Text>
-        </View>
-      ) : null}
-
-      {/* Woraus der Turn-IQ kommt */}
-      {faktoren.length ? (
-        <View style={styles.skiTech}>
-          <Text style={styles.skiBarLabel}>Was den Turn-IQ treibt (Korrelation)</Text>
-          {faktoren.map((f, i) => (
-            <View key={i} style={styles.skiTechRow}>
-              <Text style={styles.skiTechName}>{f.name}</Text>
-              <Text style={styles.skiTechVal}>
-                {nf(f.wert, 2)} · r {nf(f.corr, 2)}
-              </Text>
-            </View>
-          ))}
-        </View>
-      ) : null}
-
-      {/* Bedingungen für einen fairen Vergleich */}
-      {voraussetzungen.length ? (
-        <View style={styles.skiTech}>
-          <Text style={styles.skiBarLabel}>Was eine vergleichbare Session braucht</Text>
-          {voraussetzungen.map((t, i) => (
-            <Text key={i} style={styles.hint}>
-              {i + 1}. {t}
-            </Text>
-          ))}
-        </View>
-      ) : null}
-
-      <Text style={styles.hint}>
-        {v.basis || "Turn-IQ ist ein Technik-Score."} Quelle: CARV-Dumps (read-only).
-      </Text>
     </Section>
   );
 }
@@ -1104,9 +988,6 @@ function VerlaufView({ data }: { data: ComebackData }) {
           ))}
         </Section>
       ) : null}
-
-      {/* Ski-Skills gehoeren in die Auswertung, nicht auf die Startseite (Per 30.11.). */}
-      <SkiSkillsCard ski={data.state?.ski} />
     </View>
   );
 }
@@ -1906,16 +1787,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
   progressTrack: { height: 8, borderRadius: 4, backgroundColor: colors.surface2, overflow: "hidden", marginTop: 6 },
-  skiBarRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 4 },
-  skiBarLabel: { color: colors.muted, fontSize: 12, width: 150 },
-  skiBarTrack: { flex: 1, height: 8, borderRadius: 4, backgroundColor: colors.surface2, overflow: "hidden" },
-  skiBarFill: { height: 8, borderRadius: 4 },
-  skiBarMarker: { position: "absolute", top: -2, bottom: -2, width: 2, backgroundColor: colors.text, opacity: 0.55 },
-  skiBarValue: { color: colors.text, fontSize: 13, fontWeight: "700", width: 46, textAlign: "right" },
-  skiTech: { gap: 4 },
-  skiTechRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  skiTechName: { color: colors.text, fontSize: 13 },
-  skiTechVal: { color: colors.muted, fontSize: 13, fontWeight: "700" },
   progressFill: { height: 8, borderRadius: 4 },
   btnGhost: {
     paddingVertical: 9,
