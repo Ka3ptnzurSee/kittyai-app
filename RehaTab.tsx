@@ -44,7 +44,8 @@ function nf(v: number | null | undefined, digits = 0): string {
 
 function fmtPct(v: number | null | undefined): string {
   if (typeof v !== "number" || !isFinite(v)) return "–";
-  return Math.round(v) + " %";
+  // Unter 10 Prozent eine Nachkommastelle, sonst reicht die ganze Zahl.
+  return (Math.abs(v) < 10 ? v.toFixed(1) : String(Math.round(v))) + " %";
 }
 
 function fmtMinutes(sec: number | null | undefined): string {
@@ -447,7 +448,7 @@ function Erklaerungen({ texte }: { texte: Record<string, string> }) {
 /** Ski-Skills aus CARV: Seitenvergleich (OP-Seite), Turn-Niveau, Technik-Anteile.
  *  Quelle ist der Reha-Zustand (state.ski) - CARV-Sessions vor der OP sind die
  *  Referenz, jede Session danach wird dagegen gemessen. */
-function SkiSkillsCard({ ski }: { ski: any }) {
+export function SkiSkillsCard({ ski }: { ski: any }) {
   if (!ski || !ski.verfuegbar) {
     return (
       <Section title="Ski-Skills (CARV)">
@@ -464,7 +465,11 @@ function SkiSkillsCard({ ski }: { ski: any }) {
   const turnTypes: any[] = Array.isArray(ski.turn_types) ? ski.turn_types.slice(0, 3) : [];
   const defizite: string[] = Array.isArray(ski.defizite) ? ski.defizite : [];
   const hinweise: string[] = Array.isArray(ski.hinweise) ? ski.hinweise : [];
-  const zielDatum = ski.ziel_datum ? dayShort(ski.ziel_datum) : null;
+  const zielDatum = ski.ziel_datum
+    ? new Date(String(ski.ziel_datum) + "T00:00:00").toLocaleDateString("de-DE", {
+        day: "2-digit", month: "2-digit", year: "numeric",
+      })
+    : null;
   return (
     <Section
       title={`Ski-Skills (CARV)${zielDatum ? " · Ski-Ziel " + zielDatum : ""}`}
@@ -474,7 +479,7 @@ function SkiSkillsCard({ ski }: { ski: any }) {
           label="Ski-LSI"
           value={fmtPct(lsi)}
           tone={tone}
-          sub={`vor OP · min ${fmtPct(ski.ski_lsi_min)}`}
+          sub={`vor OP · min ${nf(ski.ski_lsi_min, 1)} %`}
         />
         <Tile
           label="Turn-IQ"

@@ -1,0 +1,118 @@
+{
+ "verfuegbar": true,
+ "quelle": "/opt/projects/carv/data",
+ "op_date": "2026-06-17",
+ "op_side": "rechts",
+ "sessions_gesamt": 18,
+ "sessions_vor_op": 18,
+ "sessions_nach_op": 0,
+ "letzte_session": "2026-04-03",
+ "ski_lsi": 100.0,
+ "ski_lsi_min": 98.7,
+ "ski_lsi_ziel": 95,
+ "ski_lsi_erreicht": false,
+ "turn_iq_median": 110.1,
+ "turn_iq_best": 144.0,
+ "turn_iq_ziel": 110,
+ "carving_pct": 21.5,
+ "plough_pct": 20.4,
+ "powder_pct": 0.2,
+ "turns": 12293,
+ "tage": 15,
+ "km": 376.7,
+ "hoch": 98249.0,
+ "turn_types": [
+  {
+   "name": "Parallel (unruhige piste)",
+   "iq": 144.3
+  },
+  {
+   "name": "Carving (groomed)",
+   "iq": 141.5
+  },
+  {
+   "name": "Kurze Schwuenge (groomed)",
+   "iq": 139.2
+  },
+  {
+   "name": "Parallel (groomed)",
+   "iq": 138.5
+  },
+  {
+   "name": "Carving (unruhige piste)",
+   "iq": 136.6
+  }
+ ],
+ "defizite": [
+  "Pflug-Anteil 20 % - Technik auf leichten Pisten rutscht in den Pflug (Hueft-/Kniestabilitaet)",
+  "Carving-Anteil 22 % - zu wenig geschnittene Schwuenge",
+  "Tiefschnee 0.2 % - kaum variable Verhaeltnisse trainiert"
+ ],
+ "hinweise": [
+  "Noch keine CARV-Session seit der OP (2026-06-17) - Referenz zaehlt"
+ ],
+ "ziel_datum": "2027-03-06",
+ "tage_bis_ziel": 96,
+ "verlauf": [
+  {
+   "date": "2026-03-15",
+   "iq": 110.3,
+   "lsi": 98.7
+  },
+  {
+   "date": "2026-03-16",
+   "iq": 106.2,
+   "lsi": 100.7
+  },
+  {
+   "date": "2026-03-18",
+   "iq": 110.0,
+   "lsi": 98.7
+  },
+  {
+   "date": "2026-03-19",
+   "iq": 108.7,
+   "lsi": 99.3
+  },
+  {
+   "date": "2026-03-20",
+   "iq": 109.5,
+   "lsi": 100.0
+  },
+  {
+   "date": "2026-03-20",
+   "iq": 113.9,
+   "lsi": 99.4
+  },
+  {
+   "date": "2026-03-29",
+   "iq": 115.3,
+   "lsi": 100.5
+  },
+  {
+   "date": "2026-03-30",
+   "iq": 110.2,
+   "lsi": 99.1
+  },
+  {
+   "date": "2026-03-31",
+   "iq": 104.6,
+   "lsi": 101.0
+  },
+  {
+   "date": "2026-04-01",
+   "iq": 114.9,
+   "lsi": 100.0
+  },
+  {
+   "date": "2026-04-02",
+   "iq": 108.5,
+   "lsi": 102.0
+  },
+  {
+   "date": "2026-04-03",
+   "iq": 100.3,
+   "lsi": 101.2
+  }
+ ]
+}
