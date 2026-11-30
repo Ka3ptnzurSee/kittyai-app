@@ -2781,12 +2781,18 @@ export default function App() {
           // — Befund 30.11.2026: 798 von 902 chat/stream-Antworten waren nur das ACK.
           // Ein zusätzlicher Session-Load bringt hier NICHTS (activeTurn:true → false);
           // nachgeladen wird, sobald der Server running:false meldet (Zweig darunter).
+          // Messpunkt (Befund 30.11.2026: 798/902 Streams nur ACK): wie oft wartet die
+          // App >5 min ohne Server-Event? Das ist der "nur denkt nach"-Zustand.
+          if ((state.idleMs ?? 0) > 300000) {
+            reportClientError("turn_stall", "poll", `idle=${Math.round((state.idleMs || 0) / 1000)}s;queue=${Math.round((state.queueMs || 0) / 1000)}s;turn=${String(state.turnId || "").slice(0, 8)}`, id);
+          }
           stillBusy = true;
           continue;
         }
         const filled = await reloadFromServer(id);
         if (cancelled) return;
         if (filled) {
+          reportClientError("answer_recovered", "poll", `leer=${leerRunden.get(id) || 0}`, id);
           setStatusByChat((prev) => ({ ...prev, [id]: "" }));
           markBusy(id, false);
           continue;
@@ -2809,6 +2815,7 @@ export default function App() {
         leerRunden.set(id, (leerRunden.get(id) || 0) + 1);
         if ((leerRunden.get(id) || 0) >= ENDLOS_POLL_MAX) {
           leerRunden.delete(id);
+          reportClientError("answer_missing", "poll", `runden=${ENDLOS_POLL_MAX}`, id);
           setStatusByChat((prev) => ({ ...prev, [id]: "" }));
           markBusy(id, false);
           continue;
