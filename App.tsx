@@ -29,7 +29,6 @@ import VoiceMode from "./VoiceMode";
 import { CHAT_WINDOW_INIT, CHAT_WINDOW_MAX, CHAT_WINDOW_STEP, chatWindowHidden, chatWindowSlice, mirrorOffset, nextAutoWindow, nextManualWindow, shouldAutoLoadOlder } from "./lib";
 import { SPEECH_LANG, SPEECH_RESTART_MS, speechErrorText, voiceHooks } from "./voice";
 import { turnLabel } from "./lib/elapsed";
-import { sollBeiStilleLaden } from "./lib/poll";
 import { File, Paths } from "expo-file-system";
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
 import * as Notifications from "expo-notifications";
@@ -1759,7 +1758,11 @@ export default function App() {
   async function reloadFromServer(chatId: string): Promise<boolean> {
     try {
       const base = serverUrl.replace(/\/+$/, "");
-      const res = await fetch(`${base}/api/session/${encodeURIComponent(chatId)}`, { headers: authHeaders() });
+      // Timeout: ein hängender Request blockierte die Poll-Schleife für ALLE busy Chats.
+      const res = await fetch(`${base}/api/session/${encodeURIComponent(chatId)}`, {
+        headers: authHeaders(),
+        signal: AbortSignal.timeout(8000),
+      });
       if (!res.ok) return false;
       const data = await res.json();
       // Turn läuft noch → Session-Datei evtl. gerade lazy geschrieben (noch leer).
@@ -2745,8 +2748,6 @@ export default function App() {
     let timer: ReturnType<typeof setTimeout> | null = null;
     // Wie oft hintereinander meldete der Server "kein Turn", ohne dass eine Antwort ankam?
     const leerRunden = new Map<string, number>();
-    // Zeitpunkt des letzten Session-Ladeversuchs WÄHREND einer langen Stille (>5 min).
-    const stilleVersuche = new Map<string, number>();
     // ALLE busy Chats pollen, nicht nur den aktiven: sonst bleibt eine im Hintergrund
     // fertig gewordene Antwort in einem anderen Chat für immer „busy" hängen.
     const poll = async () => {
@@ -2774,27 +2775,15 @@ export default function App() {
           // running:true und wartete einfach weiter, statt den Stream anzuschließen.
           // Befund 27.11.2026 (nginx-Log: 13x turn-state in 45 s, kein chat/stream).
           void resumeLiveTurn(id, { turnId: state.turnId });
-          // Lange Stille (>5 min ohne Event) heißt NICHT "Turn tot": Queue-Wartezeit
-          // und Tool-Läufe (Builds, Scans) schweigen 20-100 min. Vorher fiel die App
-          // hier in den "keine Antwort"-Zweig, gab nach 3 Runden (9 s) auf und lud nie
-          // wieder nach — Befund 30.11.2026: 798 von 902 chat/stream-Antworten waren
-          // nur das ACK. Jetzt wird nur bei Bedarf (max. alle 30 s) ein Session-Load
-          // versucht, und aufgegeben wird nie, solange der Server running:true meldet.
-          if (sollBeiStilleLaden(state.idleMs ?? 0, stilleVersuche.get(id) || 0, Date.now())) {
-            stilleVersuche.set(id, Date.now());
-            const gefuellt = await reloadFromServer(id);
-            if (cancelled) return;
-            if (gefuellt) {
-              stilleVersuche.delete(id);
-              setStatusByChat((prev) => ({ ...prev, [id]: "" }));
-              markBusy(id, false);
-              continue;
-            }
-          }
+          // Lange Stille (>5 min ohne Event) heißt NICHT "Turn tot": Queue-Wartezeit und
+          // Tool-Läufe (Builds, Scans) schweigen 20-100 min. Vorher fiel die App hier in
+          // den "keine Antwort"-Zweig, gab nach 3 Runden (9 s) auf und lud nie wieder nach
+          // — Befund 30.11.2026: 798 von 902 chat/stream-Antworten waren nur das ACK.
+          // Ein zusätzlicher Session-Load bringt hier NICHTS (activeTurn:true → false);
+          // nachgeladen wird, sobald der Server running:false meldet (Zweig darunter).
           stillBusy = true;
           continue;
         }
-        stilleVersuche.delete(id);
         const filled = await reloadFromServer(id);
         if (cancelled) return;
         if (filled) {
