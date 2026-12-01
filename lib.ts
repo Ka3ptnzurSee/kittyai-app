@@ -342,6 +342,14 @@ export function applyPermission(
   return perms;
 }
 
+/** Ganze Zahl mit deutschem Tausenderpunkt: 19360 -> "19.360". */
+export function zahlDe(v: number | null | undefined): string {
+  if (v == null || !isFinite(v)) return "–";
+  const ganz = Math.round(Math.abs(v));
+  const text = String(ganz).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return v < 0 ? "-" + text : text;
+}
+
 export function formatTime(ts: number): string {
   const d = new Date(ts);
   const now = new Date();

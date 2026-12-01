@@ -12,7 +12,7 @@ import {
 import Svg, { Line as SvgLine, Polyline, Rect, Text as SvgText } from "react-native-svg";
 import { Ionicons } from "./icons";
 import { colors } from "./theme";
-import { parseDatum, rehaTagName } from "./lib";
+import { parseDatum, rehaTagName, zahlDe } from "./lib";
 
 type IonName = React.ComponentProps<typeof Ionicons>["name"];
 
@@ -983,7 +983,7 @@ function WochenTabelle({ wochen }: { wochen: any[] }) {
               <View style={[styles.wocheFill, { width: `${Math.max(2, (kg / maxKg) * 100)}%` }]} />
             </View>
             <Text style={styles.wocheFuss}>
-              {kg ? `${nf(kg)} kg Volumen · ${w.saetze} Sätze` : "kein Kraftvolumen"}
+              {kg ? `${zahlDe(kg)} kg Volumen · ${w.saetze} Sätze` : "kein Kraftvolumen"}
               {w.trimp ? ` · TRIMP ${nf(w.trimp)}` : ""}
             </Text>
           </View>

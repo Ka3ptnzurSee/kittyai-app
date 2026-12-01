@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert";
 import { isGeneratedFileHref, fileExtOf, isFallbackReply, mirrorOffset } from "../lib.ts";
-import { joinTurnSegments, longestTurnText, turnTextOfLastTurn, collapseTurnBubbles, turnKeyOf, INCOMPLETE_TURN_HINT, TURN_TOOL_PREFIX, TURN_SEGMENT_SEP, isRestartErrorKind, isRestartErrorText, RESTART_RELOAD_DELAYS_MS, shouldCollapseBubble, COLLAPSED_HINT, MAX_INLINE_TEXT_CHARS, LOCAL_TRUNC_MARKER, hasLocalTruncation, healTruncatedMessages, createOpenedRegistry, Utf8Decoder, SseParser, argSummary, breakLongLines, breakUnbreakable, formatTime, relativeTime, presetCron, cronLabel, toolMeta, toolLabel, safeImageUri, absoluteImageUri, compactChatsForStorage, trimChatsForStorage, mergeServerTail, MAX_STORAGE_CHARS, MAX_STORED_MESSAGES, sanitizeLoadedMessages, stripErrorFlags, rehaTagName, parseDatum, filterChatsBySource, chatSourceCounts, shouldAutoLoadOlder, nextAutoWindow, nextManualWindow, CHAT_WINDOW_MAX, CHAT_WINDOW_INIT, chatWindowSlice, chatWindowHidden } from "../lib.ts";
+import { joinTurnSegments, longestTurnText, turnTextOfLastTurn, collapseTurnBubbles, turnKeyOf, INCOMPLETE_TURN_HINT, TURN_TOOL_PREFIX, TURN_SEGMENT_SEP, isRestartErrorKind, isRestartErrorText, RESTART_RELOAD_DELAYS_MS, shouldCollapseBubble, COLLAPSED_HINT, MAX_INLINE_TEXT_CHARS, LOCAL_TRUNC_MARKER, hasLocalTruncation, healTruncatedMessages, createOpenedRegistry, Utf8Decoder, SseParser, argSummary, breakLongLines, breakUnbreakable, formatTime, relativeTime, presetCron, cronLabel, toolMeta, toolLabel, safeImageUri, absoluteImageUri, compactChatsForStorage, trimChatsForStorage, mergeServerTail, MAX_STORAGE_CHARS, MAX_STORED_MESSAGES, sanitizeLoadedMessages, stripErrorFlags, rehaTagName, parseDatum, filterChatsBySource, chatSourceCounts, shouldAutoLoadOlder, nextAutoWindow, nextManualWindow, CHAT_WINDOW_MAX, CHAT_WINDOW_INIT, chatWindowSlice, chatWindowHidden, zahlDe } from "../lib.ts";
 
 test("Utf8Decoder dekodiert ASCII", () => {
   const d = new Utf8Decoder();
@@ -998,4 +998,16 @@ test("parseDatum weist Unsinn, Unmoegliches und Zukunft ab", () => {
 test("parseDatum nullt auch das Schaltjahr-Februar-Ende nicht weg", () => {
   assert.strictEqual(parseDatum("29.02.2028", "2028-03-01"), "2028-02-29");
   assert.strictEqual(parseDatum("29.02.2027", "2028-03-01"), null);
+});
+
+test("zahlDe setzt Tausenderpunkte", () => {
+  assert.strictEqual(zahlDe(19360), "19.360");
+  assert.strictEqual(zahlDe(999), "999");
+  assert.strictEqual(zahlDe(1000), "1.000");
+  assert.strictEqual(zahlDe(0), "0");
+  assert.strictEqual(zahlDe(-1234567), "-1.234.567");
+  assert.strictEqual(zahlDe(12.6), "13");
+  assert.strictEqual(zahlDe(null), "–");
+  assert.strictEqual(zahlDe(NaN), "–");
+  assert.strictEqual(zahlDe(Infinity), "–");
 });
