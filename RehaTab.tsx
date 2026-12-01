@@ -30,6 +30,7 @@ type ComebackData = any;
 const VIEWS = [
   { key: "heute", label: "Heute", icon: "today-outline" as const },
   { key: "woche", label: "Woche", icon: "calendar-outline" as const },
+  { key: "statistik", label: "Statistik", icon: "bar-chart-outline" as const },
   { key: "verlauf", label: "Verlauf", icon: "stats-chart-outline" as const },
   { key: "plan", label: "Plan", icon: "list-outline" as const },
   { key: "quellen", label: "Quellen", icon: "server-outline" as const },
@@ -180,12 +181,22 @@ function LineChart({
         <SvgText x={PAD_L - 4} y={PAD_T + innerH} fontSize={9} fill={colors.muted} textAnchor="end">
           {unit ? `${nf(lo, 0)}${unit}` : nf(lo, 0)}
         </SvgText>
-        <SvgText x={PAD_L} y={height - 6} fontSize={9} fill={colors.muted}>
-          {labels[0] || ""}
-        </SvgText>
-        <SvgText x={W - PAD_R} y={height - 6} fontSize={9} fill={colors.muted} textAnchor="end">
-          {labels[labels.length - 1] || ""}
-        </SvgText>
+        {[0, 0.5, 1].map((t) => {
+          const i = Math.round(t * (labels.length - 1));
+          if (!labels[i]) return null;
+          return (
+            <SvgText
+              key={"x" + t}
+              x={PAD_L + t * innerW}
+              y={height - 6}
+              fontSize={9}
+              fill={colors.muted}
+              textAnchor={t === 0 ? "start" : t === 1 ? "end" : "middle"}
+            >
+              {labels[i]}
+            </SvgText>
+          );
+        })}
       </Svg>
     </View>
   );
@@ -279,12 +290,12 @@ function Tile({ label, value, sub, tone }: { label: string; value: string; sub?:
 // --- Ansichten ---------------------------------------------------------------
 
 /** Kleiner Verlauf (14 Tage) hinter einer Wellness-Kachel - wie Arnes Trend-Panel. */
-function Sparkline({ values, color, height = 46 }: { values: (number | null)[]; color: string; height?: number }) {
+function Sparkline({ values, color, height = 46, width = 220 }: { values: (number | null)[]; color: string; height?: number; width?: number }) {
   const nums = values.filter((v): v is number => v != null && isFinite(v));
   if (nums.length < 2) {
     return <Text style={styles.tileSub}>zu wenig Werte fuer einen Verlauf</Text>;
   }
-  const W = 220;
+  const W = width;
   const lo = Math.min(...nums);
   const hi = Math.max(...nums);
   const span = hi - lo || 1;
@@ -963,59 +974,155 @@ function WocheView({ data }: { data: ComebackData }) {
   );
 }
 
-/** Wochenvergleich: jede Woche eine Zeile, Balken = Volumen gegen die stärkste Woche. */
-function WochenTabelle({ wochen }: { wochen: any[] }) {
-  const maxKg = Math.max(1, ...wochen.map((w) => Number(w.volumen_kg) || 0));
+/** Balken-Chart für eine Kennzahl: 14 Tage, erste/letzte Beschriftung, Min/Max. */
+function MiniBars({
+  werte,
+  farbe,
+  height = 64,
+}: {
+  werte: { tag: string; wert: number | null }[];
+  farbe: string;
+  height?: number;
+}) {
+  const nums = werte.filter((w) => w.wert != null && isFinite(w.wert));
+  if (nums.length < 2) {
+    return <Text style={styles.tileSub}>zu wenig Werte für einen Verlauf</Text>;
+  }
+  const werte_ = nums.map((w) => w.wert as number);
+  const max = Math.max(...werte_);
+  const min = Math.min(...werte_);
+  const spanne = Math.max(1e-6, max - min);
+  const balken = height - 16;
   return (
-    <View style={{ gap: 6 }}>
-      {wochen.map((w) => {
-        const kg = Number(w.volumen_kg) || 0;
-        return (
-          <View key={w.start} style={styles.wocheRow}>
-            <View style={styles.wocheKopf}>
-              <Text style={styles.wocheKw}>{w.kw}</Text>
-              {w.laufend ? <Text style={styles.wocheLaufend}>läuft</Text> : null}
-              <Text style={styles.wocheZahlen}>
-                {w.einheiten} Einheiten · {w.minuten} min · {w.kraft}× Kraft
-              </Text>
-            </View>
-            <View style={styles.wocheBalken}>
-              <View style={[styles.wocheFill, { width: `${Math.max(2, (kg / maxKg) * 100)}%` }]} />
-            </View>
-            <Text style={styles.wocheFuss}>
-              {kg ? `${zahlDe(kg)} kg Volumen · ${w.saetze} Sätze` : "kein Kraftvolumen"}
-              {w.trimp ? ` · TRIMP ${nf(w.trimp)}` : ""}
-            </Text>
+    <View>
+      <View style={styles.miniBars}>
+        {werte.map((w, i) => (
+          <View key={i} style={styles.miniBarSpalte}>
+            <View
+              style={[
+                styles.miniBar,
+                {
+                  height: w.wert == null ? 2 : Math.max(3, ((w.wert - min) / spanne) * balken + 3),
+                  backgroundColor: w.wert == null ? colors.border : farbe,
+                },
+              ]}
+            />
           </View>
-        );
-      })}
+        ))}
+      </View>
+      <View style={styles.rowBetween}>
+        <Text style={styles.miniAchse}>{dayShort(werte[0]?.tag)}</Text>
+        <Text style={styles.miniAchse}>
+          {nf(min)}–{nf(max)}
+        </Text>
+        <Text style={styles.miniAchse}>{dayShort(werte[werte.length - 1]?.tag)}</Text>
+      </View>
     </View>
   );
 }
 
-/** Kennzahl nach Arnes Kachel-Muster: Wert, Delta zur Vorwoche, Richtung, Verlauf. */
-function KennzahlTile({ k }: { k: any }) {
+const KENNZAHL_ICON: Record<string, IonName> = {
+  einheiten: "repeat-outline",
+  minuten: "time-outline",
+  volumen_kg: "barbell-outline",
+  saetze: "layers-outline",
+  trimp: "pulse-outline",
+  kraft: "fitness-outline",
+  schlaf: "moon-outline",
+  hrv: "heart-outline",
+  rhr: "heart-half-outline",
+  readiness: "battery-half-outline",
+  stress: "flash-outline",
+};
+
+/** Kennzahl-Kachel im Stil von Arnes Dashboard: Icon + Label, großer Wert,
+ *  Delta mit Richtung, 7-Tage-Vergleich, Sparkline; Antippen zeigt 14 Tage. */
+function StatTile({ k }: { k: any }) {
+  const [offen, setOffen] = useState(false);
+  const [w, setW] = useChartWidth();
   const tone = TON_COLOR[k.ton] || colors.muted;
   const delta = String(k.delta || "");
   const arrow: IonName = delta.startsWith("+") ? "arrow-up" : delta.startsWith("−") ? "arrow-down" : "remove";
-  const verlauf = (k.verlauf || []).map((p: any) => p.wert);
-  const hatVerlauf = verlauf.filter((v: any) => v != null).length >= 2;
+  const reihe = (k.verlauf || []) as { tag: string; wert: number | null }[];
+  const werte = reihe.map((p) => p.wert);
+  const hatVerlauf = werte.filter((v) => v != null).length >= 2;
   return (
-    <View style={styles.tile}>
-      <Text style={styles.tileLabel}>{k.label}</Text>
-      <Text style={[styles.tileValue, { color: k.wert ? colors.text : colors.muted }]}>{k.wert || "–"}</Text>
+    <Pressable
+      style={styles.statTile}
+      onPress={() => (hatVerlauf ? setOffen((o) => !o) : undefined)}
+      accessibilityRole="button"
+      accessibilityLabel={`${k.label}: ${k.wert || "kein Wert"}${k.delta ? ", " + k.delta : ""}`}
+    >
+      <View style={styles.statHead}>
+        <Ionicons name={KENNZAHL_ICON[k.key] || "analytics-outline"} size={14} color={colors.accent} />
+        <Text style={styles.statLabel} numberOfLines={2}>
+          {k.label}
+        </Text>
+      </View>
+      <Text style={styles.statValue}>{k.wert || "–"}</Text>
       {k.delta ? (
         <View style={styles.deltaRow}>
-          <Ionicons name={arrow} size={12} color={tone} />
-          <Text style={[styles.deltaText, { color: tone }]}>{delta}</Text>
+          <Ionicons name={arrow} size={13} color={tone} />
+          <Text style={[styles.deltaText, { color: tone, fontWeight: "700" }]}>{delta}</Text>
           <Text style={styles.tileSub}>zu {k.vorwoche}</Text>
         </View>
       ) : (
-        <Text style={styles.tileSub}>{k.vorwoche ? `Vorwoche ${k.vorwoche}` : "kein Vorwochen-Wert"}</Text>
+        <Text style={styles.tileSub}>{k.vorwoche ? `vorher ${k.vorwoche}` : "kein Vorwochen-Wert"}</Text>
       )}
-      {k.ziel != null ? <Text style={styles.tileSub}>Ziel {k.ziel} pro Woche</Text> : null}
-      {hatVerlauf ? <Sparkline values={verlauf} color={tone === colors.muted ? colors.accent : tone} height={30} /> : null}
+      {k.ziel != null ? (
+        <Text style={[styles.tileSub, Number(k.wert_num) < k.ziel ? styles.statZielOffen : null]}>
+          Ziel {k.ziel} pro Woche
+        </Text>
+      ) : null}
+      {hatVerlauf ? (
+        <View onLayout={(e) => setW(e.nativeEvent.layout.width)} style={{ minHeight: 34 }}>
+          {w > 40 ? <Sparkline values={werte} color={colors.accent} width={w} height={34} /> : null}
+        </View>
+      ) : null}
+      {(() => {
+        const letzter = [...reihe].reverse().find((p) => p.wert != null)?.tag;
+        if (!letzter || letzter === todayIso()) return null;
+        return <Text style={styles.tileSub}>Wert vom {dayShort(letzter)}</Text>;
+      })()}
       {k.hinweis ? <Text style={styles.tileSub}>{k.hinweis}</Text> : null}
+      {offen && hatVerlauf ? <MiniBars werte={reihe} farbe={colors.accent} /> : null}
+    </Pressable>
+  );
+}
+
+/** Wochenvergleich: pro Woche zwei Zeilen — Zahlen oben, Balken + Aufteilung unten. */
+function WochenTabelle({ wochen }: { wochen: any[] }) {
+  const maxKg = Math.max(1, ...wochen.map((w) => Number(w.volumen_kg) || 0));
+  return (
+    <View style={styles.wocheTabelle}>
+      {wochen.map((w, i) => {
+        const kg = Number(w.volumen_kg) || 0;
+        return (
+          <View
+            key={w.start}
+            style={[
+              styles.wocheBlock,
+              i % 2 ? styles.wocheZeileZebra : null,
+              w.laufend ? styles.wocheZeileLaufend : null,
+            ]}
+          >
+            <View style={styles.rowBetween}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Text style={styles.wocheKw}>{w.kw}</Text>
+                {w.laufend ? <Text style={styles.wocheLaufend}>läuft</Text> : null}
+              </View>
+              <Text style={styles.wocheKg}>{kg ? `${zahlDe(kg)} kg` : "kein Volumen"}</Text>
+            </View>
+            <Text style={styles.wocheMeta}>
+              {w.einheiten} {w.einheiten === 1 ? "Einheit" : "Einheiten"} · {w.minuten} min · {w.kraft} Kraft ·{" "}
+              {w.saetze} Sätze
+            </Text>
+            <View style={styles.wocheBalkenSpur}>
+              <View style={[styles.wocheBalkenFill, { width: `${Math.max(2, (kg / maxKg) * 100)}%` }]} />
+            </View>
+          </View>
+        );
+      })}
     </View>
   );
 }
@@ -1028,62 +1135,132 @@ const STUFEN_FARBE: Record<string, string> = {
   "ohne Herzfrequenz": colors.muted,
 };
 
+/** Intensitätsverteilung als Balken mit Anteil (statt Chips). */
+function IntensitaetsBalken({ verteilung }: { verteilung: any[] }) {
+  const gesamt = verteilung.reduce((sum, v) => sum + (Number(v.anzahl) || 0), 0) || 1;
+  return (
+    <View style={{ gap: 8 }}>
+      {verteilung.map((v) => {
+        const anteil = (Number(v.anzahl) || 0) / gesamt;
+        return (
+          <View key={v.stufe} style={{ gap: 3 }}>
+            <View style={styles.rowBetween}>
+              <Text style={styles.actName}>{v.stufe}</Text>
+              <Text style={styles.actSub}>
+                {v.anzahl}× · {Math.round(anteil * 100)} %
+              </Text>
+            </View>
+            <View style={styles.wocheBalkenSpur}>
+              <View
+                style={[
+                  styles.wocheBalkenFill,
+                  { width: `${Math.max(2, anteil * 100)}%`, backgroundColor: STUFEN_FARBE[v.stufe] || colors.muted },
+                ]}
+              />
+            </View>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+function StatistikView({ data }: { data: ComebackData }) {
+  const stat: any = data.statistik || {};
+  const wochen: any[] = stat.wochen || [];
+  const kennzahlen: any[] = stat.kennzahlen || [];
+  const verteilung: any[] = (stat.verteilung || []).filter((v: any) => v.anzahl > 0);
+  const wellness: any[] = (data.history || {}).wellness || [];
+  const kraftKarte = kennzahlen.find((k: any) => k.key === "kraft");
+  const erholung = kennzahlen.filter((k: any) => ["schlaf", "hrv", "rhr", "readiness", "stress"].includes(k.key));
+  const training = kennzahlen.filter((k: any) => !["schlaf", "hrv", "rhr", "readiness", "stress"].includes(k.key));
+  const fehler = stat.fehler;
+
+  if (fehler) {
+    return (
+      <View style={styles.scroll}>
+        <Section title="Statistik">
+          <Text style={styles.hintWarn}>Statistik nicht berechenbar: {String(fehler)}</Text>
+        </Section>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.scroll}>
+      <Section title="Training · letzte 7 Tage gegen die 7 Tage davor">
+        {training.length ? (
+          <View style={styles.statGrid}>
+            {training.map((k: any) => (
+              <StatTile key={k.key} k={k} />
+            ))}
+          </View>
+        ) : (
+          <Text style={styles.hint}>keine Kennzahlen</Text>
+        )}
+        <Text style={styles.hint}>
+          Grün = Richtung passt, rot = gegen die Richtung. Antippen zeigt die letzten 14 Tage als Balken.
+        </Text>
+      </Section>
+
+      <Section title="Erholung · Werte die das Training erklären">
+        <View style={styles.statGrid}>
+          {erholung.map((k: any) => (
+            <StatTile key={k.key} k={k} />
+          ))}
+        </View>
+
+      </Section>
+
+      {wellness.length ? (
+        <Section title="HRV und Ruhepuls im Verlauf">
+          <Text style={styles.hint}>30 Tage, letzter Wert rechts. HRV fällt, Ruhepuls steigt = Erholung fehlt.</Text>
+          <LineChart
+            unit=" ms"
+            labels={wellness.map((d) => dayShort(d.day))}
+            series={[{ name: "HRV", color: colors.accent, values: wellness.map((d) => d.hrv) }]}
+          />
+          <LineChart
+            unit=" bpm"
+            labels={wellness.map((d) => dayShort(d.day))}
+            series={[{ name: "Ruhepuls", color: colors.warning, values: wellness.map((d) => d.rhr) }]}
+          />
+        </Section>
+      ) : null}
+
+      {wochen.length ? (
+        <Section title="Wochenvergleich · Volumen, Einheiten, Minuten">
+          <Text style={styles.hint}>
+            Balken = Kraftvolumen der Woche. Wochen mit „läuft" sind noch nicht voll.
+            {kraftKarte?.ziel != null ? ` Plan: ${kraftKarte.ziel} Kraft-Einheiten pro Woche.` : ""}
+          </Text>
+          <WochenTabelle wochen={wochen} />
+        </Section>
+      ) : null}
+
+      {verteilung.length ? (
+        <Section title="Intensität · 28 Tage">
+          <IntensitaetsBalken verteilung={verteilung} />
+          <Text style={styles.hint}>
+            Stufe aus TRIMP pro Minute. Einheiten ohne Herzfrequenz (Kraft) sind dort nicht bewertbar.
+          </Text>
+        </Section>
+      ) : null}
+    </View>
+  );
+}
+
 function VerlaufView({ data }: { data: ComebackData }) {
   const h = data.history || {};
   const load: any[] = h.load || [];
   const wellness: any[] = h.wellness || [];
   const lsi: any[] = h.lsi || [];
   const aktivitaet: any[] = h.aktivitaet || [];
-  const stat: any = data.statistik || {};
-  const wochen: any[] = stat.wochen || [];
-  const kennzahlen: any[] = stat.kennzahlen || [];
-  const verteilung: any[] = (stat.verteilung || []).filter((v: any) => v.anzahl > 0);
-  const kraftKarte = kennzahlen.find((k: any) => k.key === "kraft");
 
   const LSI_PALETTE = ["#0285FF", "#E25507", "#00A240", "#8E24AA", "#00838F", "#C62828"];
 
   return (
     <View style={styles.scroll}>
-      {wochen.length ? (
-        <Section title="Wochenvergleich · Volumen, Einheiten, Sätze">
-          <Text style={styles.hint}>
-            Balken = Kraftvolumen der Woche gegen die stärkste Woche. Wochen mit „läuft" sind noch nicht voll.
-          </Text>
-          {kraftKarte?.ziel != null ? (
-            <Text style={styles.hint}>
-              Plan: {kraftKarte.ziel} Kraft-Einheiten pro Woche — letzte 7 Tage: {kraftKarte.wert || "0"}.
-            </Text>
-          ) : null}
-          <WochenTabelle wochen={wochen} />
-        </Section>
-      ) : null}
-
-      {kennzahlen.length ? (
-        <Section title="Kennzahlen · 7 Tage gegen die 7 Tage davor">
-          <Text style={styles.hint}>
-            Grün = Richtung passt (mehr Schlaf/Volumen gut, mehr Ruhepuls/Stress schlecht), rot = gegen die Richtung.
-          </Text>
-          <View style={styles.tileGrid}>
-            {kennzahlen.map((k: any) => (
-              <KennzahlTile key={k.key} k={k} />
-            ))}
-          </View>
-        </Section>
-      ) : null}
-
-      {verteilung.length ? (
-        <Section title="Intensität · 28 Tage">
-          <View style={styles.legendRow}>
-            {verteilung.map((v: any) => (
-              <Chip key={v.stufe} text={`${v.anzahl}× ${v.stufe}`} color={STUFEN_FARBE[v.stufe] || colors.muted} />
-            ))}
-          </View>
-          <Text style={styles.hint}>
-            Stufe aus TRIMP pro Minute. Einheiten ohne Herzfrequenz (Kraft) sind dort nicht bewertbar.
-          </Text>
-        </Section>
-      ) : null}
-
       {load.length ? (
         <Section title="Belastung (akute / chronische Last)">
           <LineChart
@@ -1578,6 +1755,8 @@ export function RehaTab({
     switch (view) {
       case "woche":
         return <WocheView data={data} />;
+      case "statistik":
+        return <StatistikView data={data} />;
       case "verlauf":
         return <VerlaufView data={data} />;
       case "plan":
@@ -1639,7 +1818,12 @@ export function RehaTab({
         </Pressable>
       </View>
 
-      <View style={styles.segment}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.segmentScroll}
+        contentContainerStyle={styles.segment}
+      >
         {VIEWS.map((v) => {
           const active = view === v.key;
           return (
@@ -1654,7 +1838,7 @@ export function RehaTab({
             </Pressable>
           );
         })}
-      </View>
+      </ScrollView>
 
       {loading && !data ? (
         <View style={styles.center}>
@@ -1706,25 +1890,26 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.border,
   },
   title: { flex: 1, color: colors.text, fontSize: 15, fontWeight: "600" },
-  segment: {
-    flexDirection: "row",
+  segmentScroll: {
     marginHorizontal: 12,
     marginVertical: 10,
     backgroundColor: colors.surface2,
     borderRadius: 10,
-    padding: 3,
+    flexGrow: 0,
+    flexShrink: 0,
   },
+  segment: { flexDirection: "row", gap: 3, padding: 3 },
   segItem: {
-    flex: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 4,
     paddingVertical: 7,
+    paddingHorizontal: 11,
     borderRadius: 8,
   },
   segActive: { backgroundColor: colors.accent },
-  segText: { color: colors.muted, fontSize: 12, fontWeight: "600" },
+  segText: { color: colors.muted, fontSize: 12, fontWeight: "600", flexShrink: 0 },
   segTextActive: { color: "#fff" },
   center: { flex: 1, alignItems: "center", justifyContent: "center", padding: 28, gap: 10 },
   scroll: { padding: 14, paddingBottom: 40, gap: 12 },
@@ -1839,19 +2024,49 @@ const styles = StyleSheet.create({
   legendItem: { flexDirection: "row", alignItems: "center", gap: 5 },
   legendDot: { width: 8, height: 8, borderRadius: 4 },
   legendText: { color: colors.muted, fontSize: 11 },
-  wocheRow: {
+  statGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  statTile: {
+    flexBasis: "48%",
+    flexGrow: 1,
+    minWidth: 150,
     backgroundColor: colors.surface,
-    borderRadius: 12,
+    borderColor: colors.border,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 14,
     padding: 10,
     gap: 3,
   },
-  wocheKopf: { flexDirection: "row", alignItems: "center", gap: 6 },
-  wocheKw: { color: colors.text, fontSize: 13, fontWeight: "700", minWidth: 52 },
-  wocheLaufend: { color: colors.accent, fontSize: 10, fontWeight: "700" },
-  wocheZahlen: { color: colors.muted, fontSize: 12, flex: 1 },
-  wocheBalken: { height: 6, borderRadius: 3, backgroundColor: colors.surface2, overflow: "hidden" },
-  wocheFill: { height: 6, borderRadius: 3, backgroundColor: colors.accent },
-  wocheFuss: { color: colors.muted, fontSize: 11 },
+  statHead: { flexDirection: "row", alignItems: "center", gap: 5 },
+  statLabel: { color: colors.muted, fontSize: 11, fontWeight: "600", flex: 1 },
+  statValue: { color: colors.text, fontSize: 22, fontWeight: "700" },
+  statZielOffen: { color: colors.warning },
+  miniBars: { flexDirection: "row", alignItems: "flex-end", gap: 2, height: 64, marginTop: 6 },
+  miniBarSpalte: { flex: 1, alignItems: "stretch", justifyContent: "flex-end" },
+  miniBar: { borderRadius: 2 },
+  miniAchse: { color: colors.muted, fontSize: 9 },
+  wocheTabelle: {
+    backgroundColor: colors.surface,
+    borderColor: colors.border,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 14,
+    overflow: "hidden",
+  },
+  wocheBlock: { paddingVertical: 8, paddingHorizontal: 10, gap: 3 },
+  wocheZeileZebra: { backgroundColor: colors.surface2 },
+  wocheZeileLaufend: { backgroundColor: colors.accentSoft },
+  wocheKw: { color: colors.text, fontSize: 13, fontWeight: "700" },
+  wocheLaufend: { color: colors.accent, fontSize: 9, fontWeight: "700" },
+  wocheMeta: { color: colors.muted, fontSize: 11 },
+  wocheKg: { color: colors.text, fontSize: 13, fontWeight: "600" },
+  wocheBalkenSpur: {
+    height: 5,
+    width: "100%",
+    borderRadius: 3,
+    backgroundColor: colors.surface2,
+    overflow: "hidden",
+    marginTop: 3,
+  },
+  wocheBalkenFill: { height: 5, borderRadius: 3, backgroundColor: colors.accent },
   actRow: {
     flexDirection: "row",
     alignItems: "center",
