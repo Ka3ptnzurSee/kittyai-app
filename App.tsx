@@ -846,6 +846,13 @@ export default function App() {
     installGlobalErrorHandlers(() => serverUrl);
   }, [serverUrl]);
   const [apiToken, setApiToken] = useState("");
+  // Befund 01.12.2026 (Per: "jedes Mal Kopplung nach App-Neustart"): Der Token kommt
+  // asynchron aus dem Keychain, alle Mount-Effekte liefen aber SOFORT los — mit leerem
+  // Token. Der Server antwortet dann 401, die App deutete das als "Token widerrufen" und
+  // zog den Kopplungs-Schirm auf; nach dem Koppeln stand ein NEUES Gerät in devices.json
+  // (gemessen: 5 neue Geraete 22:33–22:54, 56× 401 auf /api/usage, 0 Token-Fehler sonst).
+  // Deshalb: erst laden, dann anfragen.
+  const [tokenReady, setTokenReady] = useState(false);
   // Token für die Crash-Telemetrie nachziehen (gleiche Regel wie authHeaders: nur HTTPS).
   // Review-Fund 23.11.2026: meldeRenderFehler/report posteten ohne Token — sobald der
   // Server AUTH_REQUIRED=1 fährt, wären Crashes stillschweigend verloren gegangen.
@@ -1562,13 +1569,17 @@ export default function App() {
   // Verbrauch + Guthaben vom Server holen. chatId null = nur Gesamt/Guthaben (Hauptmenü).
   // fresh=true umgeht die Server-Caches (Guthaben 60 s): Tippen auf die Anzeige erneuert sie.
   const refreshUsage = useCallback(async (chatId: string | null, fresh = false) => {
+    // Vor dem Keychain-Lesen gibt es noch kein Token — ein Request wäre garantiert 401.
+    if (!tokenReady) return;
     const base = serverUrl.replace(/\/+$/, "");
     const q = [chatId ? `chatId=${encodeURIComponent(chatId)}` : "", fresh ? "fresh=1" : ""].filter(Boolean).join("&");
     setUsageLoading(true);
     try {
       const res = await fetch(`${base}/api/usage${q ? "?" + q : ""}`, { headers: authHeaders() });
-      // Token widerrufen/ungültig → Kopplungs-Schirm statt stiller Fehler
-      if (res.status === 401) setPairGate(true);
+      // Token widerrufen/ungültig → Kopplungs-Schirm statt stiller Fehler.
+      // NUR wenn wirklich ein Token mitgeschickt wurde: ein 401 ohne Token ist der
+      // Start-Wettlauf (Keychain noch nicht gelesen) und darf nicht zum Koppeln zwingen.
+      if (res.status === 401 && apiToken) setPairGate(true);
       if (!res.ok) return;
       const d = await res.json();
       if (!d || d.ok !== true) return;
@@ -1578,7 +1589,7 @@ export default function App() {
     } catch { /* Netz weg → alten Stand stehen lassen */ } finally {
       setUsageLoading(false);
     }
-  }, [serverUrl, authHeaders]);
+  }, [serverUrl, authHeaders, apiToken, tokenReady]);
 
   // Der Aufruf fehlte komplett: refreshUsage wurde NUR vom Tippen auf die Chat-Pille
   // ausgelöst — und die Pille rendert erst, wenn chatUsage.tokens > 0 ist. Henne/Ei:
@@ -1589,6 +1600,14 @@ export default function App() {
   useEffect(() => {
     void refreshUsage(activeChatId ?? null);
   }, [refreshUsage, activeChatId, tab]);
+  // Sobald der Keychain-Token da ist: alles nachziehen, was im Startfenster ohne Token
+  // angefragt wurde (Chats/Sessions liefern sonst 401 und bleiben leer).
+  useEffect(() => {
+    if (!tokenReady || !apiToken) return;
+    void refreshUsage(activeChatId ?? null);
+    void syncServerChats();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tokenReady, apiToken]);
   useEffect(() => {
     const t = setInterval(() => { void refreshUsage(activeChatId ?? null); }, 60 * 1000);
     return () => clearInterval(t);
@@ -2429,6 +2448,8 @@ export default function App() {
             .catch(() => {}); // Klartext behalten — nächster Start migriert erneut
         }
       }
+      // Ab hier steht fest, ob ein Token da ist — Anfragen dürfen jetzt raus.
+      setTokenReady(true);
       // Ohne Geräte-Token: nur blockieren, wenn der Server Token WIRKLICH verlangt
       // (AUTH_REQUIRED=1 laut /api/health). Sonst bliebe die App vor dem
       // Scharfschalten unnötig hinter dem Kopplungs-Schirm hängen.
