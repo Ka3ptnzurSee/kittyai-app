@@ -1059,7 +1059,7 @@ function StatTile({ k }: { k: any }) {
           {k.label}
         </Text>
       </View>
-      <Text style={styles.statValue}>{k.wert || "–"}</Text>
+      <Text style={[styles.statValue, k.wert ? null : { color: colors.muted }]}>{k.wert || "–"}</Text>
       {k.delta ? (
         <View style={styles.deltaRow}>
           <Ionicons name={arrow} size={13} color={tone} />
@@ -1070,7 +1070,9 @@ function StatTile({ k }: { k: any }) {
         <Text style={styles.tileSub}>{k.vorwoche ? `vorher ${k.vorwoche}` : "kein Vorwochen-Wert"}</Text>
       )}
       {k.ziel != null ? (
-        <Text style={[styles.tileSub, Number(k.wert_num) < k.ziel ? styles.statZielOffen : null]}>
+        <Text
+          style={[styles.tileSub, k.wert_num != null && Number(k.wert_num) < k.ziel ? styles.statZielOffen : null]}
+        >
           Ziel {k.ziel} pro Woche
         </Text>
       ) : null}
@@ -1204,11 +1206,15 @@ function StatistikView({ data }: { data: ComebackData }) {
       </Section>
 
       <Section title="Erholung · Werte die das Training erklären">
-        <View style={styles.statGrid}>
-          {erholung.map((k: any) => (
-            <StatTile key={k.key} k={k} />
-          ))}
-        </View>
+        {erholung.length ? (
+          <View style={styles.statGrid}>
+            {erholung.map((k: any) => (
+              <StatTile key={k.key} k={k} />
+            ))}
+          </View>
+        ) : (
+          <Text style={styles.hint}>keine Erholungswerte der letzten 7 Tage</Text>
+        )}
 
       </Section>
 
