@@ -4130,10 +4130,21 @@ export default function App() {
         delete streamStateRef.current[chatId];
         persistStreamState(chatId);
       } else if (t === "resume_unavailable") {
-        // Alter, endgültig gescheiterter Turn (Server: reason=stale_failure): das ist
-        // KEIN neuer Fehler — die Session laden (Teilantwort sichtbar), keine Fehlerkarte.
-        if (String((e as { reason?: unknown }).reason || "") === "stale_failure") throw new StaleFailureDetached();
-        // Turn ist auf dem Server nicht mehr vorhanden → Voll-Replay erzwingen.
+        // Kein neuer Fehler, sondern "der Server kennt diesen Turn nicht mehr": Session
+        // laden (Teilantwort sichtbar), keine Fehlerkarte.
+        //   stale_failure     = alter, endgültig gescheiterter Turn
+        //   unknown_turn      = Turn nach Neustart/TTL/Aufräumung weg
+        //   not_running       = gepuffertes Fenster überschritten
+        //   too_many_followers = Verbindungslimit (Turn läuft weiter)
+        // Vorher warf nur stale_failure keinen Fehler; die anderen drei erzeugten eine
+        // rote "Fehler erneut versuchen"-Karte, obwohl die Antwort Sekunden später im
+        // Serverstand stand (gemessen 01.12.2026: Push "fertig", App zeigte Fehler,
+        // Antwort kam erst nach erneutem Öffnen des Chats).
+        const grund = String((e as { reason?: unknown }).reason || "");
+        if (grund === "stale_failure" || grund === "unknown_turn" || grund === "not_running" || grund === "too_many_followers") {
+          throw new StaleFailureDetached();
+        }
+        // Unbekannter Grund: Voll-Replay erzwingen (wie bisher).
         throw new Error("resume_unavailable");
       } else if (t === "error") {
         errorReceived = true;
@@ -4282,7 +4293,13 @@ export default function App() {
         // Session laden: klappt das, ist die Teilantwort da und der Status verschwindet.
         // Schlägt es fehl (offline), bleibt ein ruhiger Ladehinweis stehen statt einer
         // leeren Bubble ohne Text — der Vordergrund-Sync holt die Antwort später.
-        const filled = await reloadFromServer(chatId);
+        let filled = await reloadFromServer(chatId);
+        // Nach einem Server-Neustart wird die Session-Datei oft erst einen Moment
+        // später geschrieben — ein zweiter Versuch erspart die Fehlerkarte.
+        if (!filled) {
+          await new Promise((r) => setTimeout(r, 2000));
+          filled = await reloadFromServer(chatId);
+        }
         setStatusByChat((prev) => ({ ...prev, [chatId]: filled ? "" : "Antwort wird geladen …" }));
         return;
       }
