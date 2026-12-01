@@ -544,6 +544,8 @@ function HeuteView({ data, onCheckin, onFunktion, onEintrag, busy }: {
         </Section>
       ) : null}
 
+      <TrainingKontext eintraege={(data as any).training || []} />
+
       {/* Kennzahlen: nur was nicht schon in den Wellness-Kacheln steht */}
       <Section title="Belastung & Symmetrie">
         <View style={styles.tileGrid}>
@@ -763,6 +765,84 @@ function HeuteView({ data, onCheckin, onFunktion, onEintrag, busy }: {
         </Text>
       </Section>
     </View>
+  );
+}
+
+/** Tagesform je Einheit: Schlaf/HRV/RHR/Readiness am Trainingstag + Reaktion am Folgetag.
+ *  Ohne diese Werte ist eine Einheit nicht bewertbar (19.360 kg bei 12,6 h Schlaf
+ *  ist etwas anderes als bei 4,1 h). Datenquelle: training[] aus /api/comeback. */
+function TrainingKontext({ eintraege }: { eintraege: any[] }) {
+  const [offen, setOffen] = useState<string | null>(null);
+  if (!Array.isArray(eintraege) || !eintraege.length) return null;
+  const zahl = (v: any, suffix = "") => (v == null ? "–" : `${v}${suffix}`);
+  const delta = (v: any, suffix = "") => {
+    if (v == null) return null;
+    const num = Number(v);
+    const gut = suffix === " bpm" ? num <= 0 : num >= 0;
+    return (
+      <Text style={{ color: gut ? colors.success : colors.warning, fontSize: 12, fontWeight: "700" }}>
+        {num > 0 ? `+${num}` : `${num}`}
+        {suffix}
+      </Text>
+    );
+  };
+  return (
+    <Section title="Tagesform je Einheit · Tippen zeigt Details">
+      {eintraege.slice(0, 8).map((t) => {
+        const e = (t.einheiten || [])[0] || {};
+        const f = t.form || {};
+        const r = t.reaktion || {};
+        const auf = offen === t.day;
+        return (
+          <Pressable
+            key={t.day}
+            style={styles.actRow}
+            onPress={() => setOffen(auf ? null : t.day)}
+            accessibilityRole="button"
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={styles.actName} numberOfLines={1}>
+                {String(e.name || t.day)}
+              </Text>
+              <Text style={styles.actSub} numberOfLines={2}>
+                {String(t.day).slice(8, 10)}.{String(t.day).slice(5, 7)}. · {zahl(e.minuten, " min")}
+                {e.volumen_kg ? ` · ${Math.round(e.volumen_kg / 1000)} t` : ""}
+                {e.saetze ? ` · ${e.saetze} Sätze` : ""}
+                {` | Schlaf ${zahl(f.schlaf_h, " h")} · HRV ${zahl(f.hrv_last_night)} · RHR ${zahl(f.rhr)} · Ready ${zahl(f.readiness_score)}`}
+              </Text>
+              {auf ? (
+                <View style={{ marginTop: 6, gap: 2 }}>
+                  <Text style={styles.actSub}>
+                    Schlafscore {zahl(f.sleep_score)} · HRV-Woche {zahl(f.hrv_weekly_avg)} ({f.hrv_status || "?"}) ·
+                    Stress {zahl(f.stress_avg)} · Battery {zahl(f.body_battery_max)}
+                  </Text>
+                  <Text style={styles.actSub}>
+                    Folgetag: Schlaf {zahl(t.folgetag?.schlaf_h, " h")} · HRV {zahl(t.folgetag?.hrv_last_night)} ·
+                    RHR {zahl(t.folgetag?.rhr)} · Ready {zahl(t.folgetag?.readiness_score)}
+                  </Text>
+                  {t.checkin?.note ? <Text style={styles.actSub}>Check-in: {String(t.checkin.note)}</Text> : null}
+                  {t.checkin_folgetag?.note ? (
+                    <Text style={styles.actSub}>Am Tag danach: {String(t.checkin_folgetag.note)}</Text>
+                  ) : null}
+                  <Text style={styles.hint}>
+                    Reaktion 24 h später misst den Preis der Einheit, nicht die Form davor.
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+            <View style={{ alignItems: "flex-end" }}>
+              {delta(r.rhr_folgetag_delta, " bpm")}
+              {delta(r.hrv_folgetag_delta)}
+              {r.ready_folgetag_delta != null ? delta(r.ready_folgetag_delta) : null}
+            </View>
+          </Pressable>
+        );
+      })}
+      <Text style={styles.hint}>
+        RHR-Folgetag gegen den Tag der Einheit (+ = höherer Ruhepuls = noch nicht erholt), HRV-Folgetag (− = Erholung
+        gekostet), Ready-Folgetag. Grün = spricht für Erholung.
+      </Text>
+    </Section>
   );
 }
 

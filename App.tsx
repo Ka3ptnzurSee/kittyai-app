@@ -248,7 +248,6 @@ const CHAT_MODEL_OPTIONS: { key: string; label: string; deactivated?: boolean }[
   { key: "flash", label: "FLASH" },
   // --goeran-options:start--
   { key: "inkling", label: "INKLING" },
-  { key: "inkling_2", label: "INKLING" },
   // --goeran-options:end--
   // Robotron-Modelle auch offline/ohne /api/models anbieten (Laptop-Tunnel :18444).
   // deactivated: hängen am Laptop-Tunnel → im UI als INAKTIV markiert, nicht wählbar.
