@@ -76,6 +76,10 @@ export default function LoginScreen({ visible, title, url, busy, status, onFinis
                 allowsInlineMediaPlayback
                 mediaPlaybackRequiresUserAction={false}
                 setSupportMultipleWindows={false}
+                // iOS oeffnet die Tastatur sonst NUR bei direktem Tippen auf ein
+                // Formularelement — focus() aus dem noVNC-Code heraus wird
+                // ignoriert (Standard in WKWebView ist true).
+                keyboardDisplayRequiresUserAction={false}
                 onLoadEnd={() => setLoaded(true)}
                 // Meldung der Seite: Anmeldung durch -> Cookies sichern, Ansicht zu.
                 onMessage={(e) => onPageMessage(e.nativeEvent.data)}
