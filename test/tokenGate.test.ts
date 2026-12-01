@@ -1,40 +1,88 @@
 // Befund 01.12.2026: Beim App-Start liefen /api/-Anfragen VOR dem Keychain-Token los und
-// bekamen 401 (gemessen: turn-state 6, session 12, models/meta/connectors/diag je 2).
-// tokenGate.ts hält genau diese Anfragen an, bis der Token gelesen ist.
+// bekamen 401 (gemessen an Build 162: turn-state 6, session 16, models/meta/connectors/diag
+// je 2). tokenGate.ts hält diese Anfragen an UND setzt den Token nachträglich in den Header
+// (die Aufrufer bauen ihre Header vor dem fetch, damals mit leerem Token).
+const ORIGIN = "https://hashtagweinboehla.de";
+
+// Jeder Test startet mit frischem Modulzustand: der Patch hängt an globalThis.fetch,
+// deshalb vor jedem Test das Original zurückholen und das Modul neu laden.
+const originalFetch = globalThis.fetch;
+type Gate = typeof import("../tokenGate.ts");
+let gateModul: Gate;
+
+async function frisch(): Promise<{ aufrufe: Array<{ url: string; headers?: any }> }> {
+  const aufrufe: Array<{ url: string; headers?: any }> = [];
+  globalThis.fetch = (async (input: any, init?: any) => {
+    aufrufe.push({ url: String(input), headers: init?.headers });
+    return { ok: true } as any;
+  }) as any;
+  const url = `../tokenGate.ts?t=${Math.random()}`;
+  gateModul = (await import(url)) as Gate;
+  return { aufrufe };
+}
+
+test.afterEach(() => {
+  globalThis.fetch = originalFetch;
+});
+
 import test from "node:test";
 import assert from "node:assert/strict";
-import { installTokenGate, openTokenGate, tokenGateClosed } from "../tokenGate.ts";
 
-test("API-Anfragen warten, bis das Gate offen ist — andere URLs nicht", async () => {
-  const gesehen: string[] = [];
-  (globalThis as any).fetch = async (input: any) => {
-    gesehen.push(typeof input === "string" ? input : String(input?.url ?? ""));
-    return { ok: true } as any;
-  };
-  installTokenGate();
-  assert.equal(tokenGateClosed(), true, "Gate muss nach installTokenGate() geschlossen sein");
+test("API-Anfrage wartet am Gate, Fremd-URL nicht", async () => {
+  const { aufrufe } = await frisch();
+  gateModul.installTokenGate();
+  assert.equal(gateModul.tokenGateClosed(), true);
 
-  const api = (globalThis as any).fetch("https://x.test/api/chats");
-  const fremd = (globalThis as any).fetch("https://cdn.test/bild.png");
-  await fremd; // geht sofort durch
-  assert.deepEqual(gesehen, ["https://cdn.test/bild.png"], "Nicht-API-URLs dürfen nicht warten");
+  const api = globalThis.fetch(`${ORIGIN}/kittyai/api/chats`, { headers: { "Content-Type": "application/json" } });
+  await globalThis.fetch("https://cdn.test/bild.png");
+  assert.equal(aufrufe.length, 1, "nur die Fremd-URL darf sofort rausgehen");
+  assert.equal(aufrufe[0].url, "https://cdn.test/bild.png");
 
-  openTokenGate();
+  gateModul.setGateToken("tok-123");
+  gateModul.openTokenGate();
   await api;
-  assert.deepEqual(gesehen, ["https://cdn.test/bild.png", "https://x.test/api/chats"]);
-  assert.equal(tokenGateClosed(), false);
+  assert.equal(aufrufe.length, 2);
+  assert.equal(aufrufe[1].url, `${ORIGIN}/kittyai/api/chats`);
+  assert.equal(gateModul.tokenGateClosed(), false);
 });
 
-test("nach dem Öffnen geht jede API-Anfrage sofort durch", async () => {
-  let aufrufe = 0;
-  (globalThis as any).fetch = async () => { aufrufe += 1; return { ok: true } as any; };
-  await (globalThis as any).fetch("https://x.test/api/health");
-  assert.equal(aufrufe, 1);
-  assert.equal(tokenGateClosed(), false);
+test("Gate setzt den Token, den der Aufrufer noch nicht hatte (Kern des Fixes)", async () => {
+  const { aufrufe } = await frisch();
+  gateModul.installTokenGate();
+  // Aufruf mit LEEREM Token — genau das passierte beim App-Start.
+  const p = globalThis.fetch(`${ORIGIN}/kittyai/api/session/abc`, { headers: { "Content-Type": "application/json" } });
+  gateModul.setGateToken("tok-abc");
+  gateModul.openTokenGate();
+  await p;
+  const h = new Headers(aufrufe[0].headers);
+  assert.equal(h.get("X-API-Token"), "tok-abc", "ohne nachträglichen Token wäre der Request wieder 401");
+  assert.equal(h.get("Content-Type"), "application/json", "bestehende Header müssen erhalten bleiben");
 });
 
-test("openTokenGate() mehrfach ist harmlos", () => {
-  openTokenGate();
-  openTokenGate();
-  assert.equal(tokenGateClosed(), false);
+test("kein Token an fremde Hosts", async () => {
+  const { aufrufe } = await frisch();
+  gateModul.installTokenGate();
+  const p = globalThis.fetch("https://evil.tld/api/x");
+  gateModul.setGateToken("geheim");
+  gateModul.openTokenGate();
+  await p;
+  const h = new Headers(aufrufe[0].headers);
+  assert.equal(h.get("X-API-Token"), null, "Token darf niemals an einen fremden Origin gehen");
+});
+
+test("öffentliche Pfade (health/pair/apple) warten nicht", async () => {
+  const { aufrufe } = await frisch();
+  gateModul.installTokenGate();
+  await globalThis.fetch(`${ORIGIN}/kittyai/api/health`);
+  await globalThis.fetch(`${ORIGIN}/kittyai/api/pair/claim`, { method: "POST" });
+  await globalThis.fetch(`${ORIGIN}/kittyai/api/auth/apple`, { method: "POST" });
+  assert.equal(aufrufe.length, 3, "Kopplung darf nicht am Gate hängen");
+});
+
+test("openTokenGate() mehrfach ist harmlos", async () => {
+  await frisch();
+  gateModul.installTokenGate();
+  gateModul.openTokenGate();
+  gateModul.openTokenGate();
+  assert.equal(gateModul.tokenGateClosed(), false);
 });

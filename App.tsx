@@ -26,7 +26,7 @@ import {
 import * as Speech from "expo-speech";
 import { setAudioModeAsync, useAudioPlayer } from "expo-audio";
 import VoiceMode from "./VoiceMode";
-import { openTokenGate } from "./tokenGate";
+import { openTokenGate, setGateToken } from "./tokenGate";
 import { CHAT_WINDOW_INIT, CHAT_WINDOW_MAX, CHAT_WINDOW_STEP, chatWindowHidden, chatWindowSlice, mirrorOffset, nextAutoWindow, nextManualWindow, shouldAutoLoadOlder } from "./lib";
 import { SPEECH_LANG, SPEECH_RESTART_MS, speechErrorText, voiceHooks } from "./voice";
 import { turnLabel } from "./lib/elapsed";
@@ -1380,10 +1380,22 @@ export default function App() {
   // useEffect-Deps. Eine bei jedem Render neu erzeugte Funktion trieb dort
   // eine Endlosschleife (183 Requests/Minute -> Rate-Limit -> Chat-Abbruch).
   const authHeaders = useCallback((): Record<string, string> => {
-    // Token nur über HTTPS senden – kein Klartext-Token im LAN-/Dev-Modus
-    const secure = serverUrl.startsWith("https://");
+    // Token nur über HTTPS senden – kein Klartext-Token im LAN-/Dev-Modus.
+    // Security-Review 01.12.2026: zusätzlich Origin-Allowlist. detectBase() übernimmt im
+    // Expo-Dev-Fall `hostUri` (auch exp.direct/u.expo.dev-Tunnel) — ohne Allowlist ginge
+    // der Geräte-Token an einen fremden Host.
+    let eigenerOrigin = false;
+    try {
+      eigenerOrigin = new URL(serverUrl).origin === "https://hashtagweinboehla.de";
+    } catch {
+      eigenerOrigin = false;
+    }
+    const secure = eigenerOrigin;
     return { "Content-Type": "application/json", ...(apiToken && secure ? { "X-API-Token": apiToken } : {}) };
   }, [serverUrl, apiToken]);
+  // Das Gate (tokenGate.ts) setzt den Token selbst in Anfragen, die VOR dem Keychain-Lesen
+  // gestartet wurden — es muss ihn also kennen, sobald er sich ändert (Kopplung/Entkoppeln).
+  useEffect(() => { setGateToken(apiToken); }, [apiToken]);
 
   // Kopplung: Code (per SSH auf dem Server erzeugt) gegen Geräte-Token tauschen.
   // Kein Geheimnis im App-Bundle — jedes Gerät bekommt ein eigenes Token, das
@@ -2450,6 +2462,7 @@ export default function App() {
         }
       }
       // Ab hier steht fest, ob ein Token da ist — Anfragen dürfen jetzt raus.
+      setGateToken(savedToken); // Token, den das Gate nachträglich in die Header setzt
       openTokenGate(); // zentrale Warteschlange (tokenGate.ts) freigeben
       setTokenReady(true);
       // Ohne Geräte-Token: nur blockieren, wenn der Server Token WIRKLICH verlangt
