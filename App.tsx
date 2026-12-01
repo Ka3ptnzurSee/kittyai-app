@@ -3038,15 +3038,23 @@ export default function App() {
   }, [tab, pluginsTab, serverUrl, apiToken]);
 
   async function registerPush(url: string, tok?: string) {
-    // Push-Token (sensibler Geräte-Credential) nur über HTTPS übertragen
-    if (!url.startsWith("https://")) return;
+    // Push-Token (sensibler Geräte-Credential) nur über HTTPS übertragen — UND nur an den
+    // eigenen Origin (Security-Review 01.12.2026: startsWith("https://") liess jeden
+    // Fremdhost mit dem Geräte-Token durch).
+    let eigener = false;
+    try {
+      eigener = new URL(url).origin === "https://hashtagweinboehla.de";
+    } catch {
+      eigener = false;
+    }
+    if (!eigener) return;
     try {
       const { status } = await Notifications.requestPermissionsAsync();
       if (status !== "granted") return;
       const token = (await Notifications.getExpoPushTokenAsync()).data;
       await fetch(`${url.replace(/\/+$/, "")}/register-push`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...(tok && url.startsWith("https://") ? { "X-API-Token": tok } : {}) },
+        headers: { "Content-Type": "application/json", ...(tok ? { "X-API-Token": tok } : {}) },
         body: JSON.stringify({ token }),
       });
     } catch {

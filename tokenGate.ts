@@ -17,12 +17,12 @@
 // Sicherheitsnetz: nach spätestens 4 s wird freigegeben, damit ein hängender Keychain
 // die App nie blockiert.
 const MAX_WAIT_MS = 4000;
-/** Anfragen, die auch ohne Token gehen müssen (öffentlich) — nie am Gate parken. */
-const AUSGENOMMEN = /\/api\/(health|pair\/|auth\/apple|attest)/;
+/** Anfragen, die auch ohne Token gehen müssen (öffentlich) — nie am Gate parken.
+ *  Mit Anker: `/api/health?x` ja, `/api/healthcheck` NICHT (der Server schützt es). */
+const AUSGENOMMEN = /\/api\/(health|attest)(\?|$)|\/api\/(pair\/(start|claim)|auth\/apple)(\?|$)/;
 const API_PFAD = /\/api\//;
 /** Ziel für den Token-Header: derselbe Origin wie crashHandler.ts. */
 const TOKEN_ORIGIN = "https://hashtagweinboehla.de";
-const MAX_WARTEND = 200;
 
 let installiert = false;
 let offen = false;
@@ -77,17 +77,18 @@ export function installTokenGate(): void {
   offen = true;
   globalThis.fetch = ((input: any, init?: any) => {
     const url = urlOf(input);
-    if (!offen || !istApi(url)) return original(input, init);
-    warteschlange += 1;
-    if (warteschlange > MAX_WARTEND) {
-      // Deckel: ein Programmierfehler soll nicht hunderte Anfragen im Speicher halten.
-      warteschlange -= 1;
-      return original(input, init);
-    }
-    return gate.then(() => {
-      warteschlange -= 1;
+    if (!istApi(url)) return original(input, init);
+    // Token IMMER nachtragen, nicht nur im Wartefenster: ein Aufrufer kann seine Header
+    // gebaut haben, bevor `apiToken` im State stand (Security-Review 01.12.2026).
+    const durch = () => {
       const [inp, ini] = mitToken(url, input, init);
       return original(inp, ini);
+    };
+    if (!offen) return durch();
+    warteschlange += 1;
+    return gate.then(() => {
+      warteschlange -= 1;
+      return durch();
     });
   }) as typeof fetch;
   // Notaus: ein hängender Keychain darf die App nicht blockieren.
@@ -107,11 +108,12 @@ function mitToken(url: string, input: any, init?: any): [any, any] {
   try {
     const quelle = init?.headers ?? (input && typeof input === "object" ? input.headers : undefined);
     const headers = new Headers(quelle as any);
-    if (headers.has("X-API-Token")) return [input, init];
+    if ((headers.get("X-API-Token") || "").trim()) return [input, init];
     headers.set("X-API-Token", token);
     if (typeof input === "string") return [input, { ...(init || {}), headers }];
-    // Request-Objekt: Header am Request ersetzen (Body/Modus bleiben erhalten).
-    return [new Request(input, { headers }), undefined];
+    // Request-Objekt: Header am Request ersetzen — init mitgeben, sonst gehen
+    // signal/method/body des Aufrufers verloren (Review 01.12.2026: Abort wirkungslos).
+    return [new Request(input, { ...(init || {}), headers }), undefined];
   } catch {
     return [input, init]; // Header nicht baubar → lieber ohne Token als ohne Anfrage
   }

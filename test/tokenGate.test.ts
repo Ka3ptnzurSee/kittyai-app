@@ -86,3 +86,28 @@ test("openTokenGate() mehrfach ist harmlos", async () => {
   gateModul.openTokenGate();
   assert.equal(gateModul.tokenGateClosed(), false);
 });
+
+test("Gate trägt den Token auch NACH dem Öffnen nach (Header entstand vor dem State)", async () => {
+  const { aufrufe } = await frisch();
+  gateModul.installTokenGate();
+  gateModul.setGateToken("tok-spaet");
+  gateModul.openTokenGate();
+  // Aufrufer baut die Header ohne Token (State war beim Rendern noch leer).
+  await globalThis.fetch(`${ORIGIN}/kittyai/api/models`);
+  const h = new Headers(aufrufe[0].headers);
+  assert.equal(h.get("X-API-Token"), "tok-spaet");
+});
+
+test("Ausnahmeliste ist verankert: /api/healthcheck wird geparkt, /api/health nicht", async () => {
+  const { aufrufe } = await frisch();
+  gateModul.installTokenGate();
+  await globalThis.fetch(`${ORIGIN}/kittyai/api/health`);
+  assert.equal(aufrufe.length, 1, "/api/health darf nicht warten");
+  // /api/healthcheck ist NICHT öffentlich → muss warten (also hier nicht ankommen)
+  const p = globalThis.fetch(`${ORIGIN}/kittyai/api/healthcheck`);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(aufrufe.length, 1, "/api/healthcheck darf nicht am Gate vorbei");
+  gateModul.openTokenGate();
+  await p;
+  assert.equal(aufrufe.length, 2);
+});
