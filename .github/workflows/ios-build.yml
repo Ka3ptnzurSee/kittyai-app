@@ -70,7 +70,22 @@ jobs:
           IPA=$(find . /private/var/folders -name "*.ipa" -not -path "*/node_modules/*" 2>/dev/null | head -1)
           echo "IPA gefunden: $IPA"
           if [ -z "$IPA" ]; then echo "Keine .ipa gefunden"; exit 1; fi
-          eas submit --platform ios --profile production --non-interactive --path "$IPA"
+          # Befund 01.12.2026: Lauf 46754977653 lud 43 Minuten und starb dann an
+          # "getaddrinfo ENOTFOUND api.expo.dev" — `eas submit` fragt ZUERST die Expo-API
+          # und laedt erst danach zu Apple. Ein DNS-Hickser im Runner kostet so den ganzen
+          # Build. Deshalb: 3 Versuche fuer eas submit, danach direkter Upload per altool
+          # (spricht nur mit Apple, kein Expo-GraphQL im Weg).
+          for i in 1 2 3; do
+            if eas submit --platform ios --profile production --non-interactive --path "$IPA"; then
+              echo "eas submit ok (Versuch $i)"; exit 0
+            fi
+            echo "eas submit Versuch $i fehlgeschlagen — 60 s warten"; sleep 60
+          done
+          echo "eas submit gescheitert -> Fallback: altool direkt zu Apple"
+          mkdir -p private_keys
+          cp credentials/AscApiKey_26AXZ5M8UR.p8 private_keys/AuthKey_26AXZ5M8UR.p8
+          xcrun altool --upload-app -f "$IPA" -t ios \
+            --apiKey 26AXZ5M8UR --apiIssuer "1a64f714-48a7-43dd-9737-f41c424b20ba"
 
       # Nach dem Upload den Build der internen Tester-Gruppe zuweisen, sonst taucht er
       # in TestFlight unter "Interne Tester" nicht auf.
