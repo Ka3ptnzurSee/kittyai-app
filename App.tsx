@@ -26,6 +26,7 @@ import {
 import * as Speech from "expo-speech";
 import { setAudioModeAsync, useAudioPlayer } from "expo-audio";
 import VoiceMode from "./VoiceMode";
+import { openTokenGate } from "./tokenGate";
 import { CHAT_WINDOW_INIT, CHAT_WINDOW_MAX, CHAT_WINDOW_STEP, chatWindowHidden, chatWindowSlice, mirrorOffset, nextAutoWindow, nextManualWindow, shouldAutoLoadOlder } from "./lib";
 import { SPEECH_LANG, SPEECH_RESTART_MS, speechErrorText, voiceHooks } from "./voice";
 import { turnLabel } from "./lib/elapsed";
@@ -2449,6 +2450,7 @@ export default function App() {
         }
       }
       // Ab hier steht fest, ob ein Token da ist — Anfragen dürfen jetzt raus.
+      openTokenGate(); // zentrale Warteschlange (tokenGate.ts) freigeben
       setTokenReady(true);
       // Ohne Geräte-Token: nur blockieren, wenn der Server Token WIRKLICH verlangt
       // (AUTH_REQUIRED=1 laut /api/health). Sonst bliebe die App vor dem
