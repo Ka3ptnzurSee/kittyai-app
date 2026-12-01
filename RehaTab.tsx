@@ -963,17 +963,127 @@ function WocheView({ data }: { data: ComebackData }) {
   );
 }
 
+/** Wochenvergleich: jede Woche eine Zeile, Balken = Volumen gegen die stärkste Woche. */
+function WochenTabelle({ wochen }: { wochen: any[] }) {
+  const maxKg = Math.max(1, ...wochen.map((w) => Number(w.volumen_kg) || 0));
+  return (
+    <View style={{ gap: 6 }}>
+      {wochen.map((w) => {
+        const kg = Number(w.volumen_kg) || 0;
+        return (
+          <View key={w.start} style={styles.wocheRow}>
+            <View style={styles.wocheKopf}>
+              <Text style={styles.wocheKw}>{w.kw}</Text>
+              {w.laufend ? <Text style={styles.wocheLaufend}>läuft</Text> : null}
+              <Text style={styles.wocheZahlen}>
+                {w.einheiten} Einheiten · {w.minuten} min · {w.kraft}× Kraft
+              </Text>
+            </View>
+            <View style={styles.wocheBalken}>
+              <View style={[styles.wocheFill, { width: `${Math.max(2, (kg / maxKg) * 100)}%` }]} />
+            </View>
+            <Text style={styles.wocheFuss}>
+              {kg ? `${nf(kg)} kg Volumen · ${w.saetze} Sätze` : "kein Kraftvolumen"}
+              {w.trimp ? ` · TRIMP ${nf(w.trimp)}` : ""}
+            </Text>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+/** Kennzahl nach Arnes Kachel-Muster: Wert, Delta zur Vorwoche, Richtung, Verlauf. */
+function KennzahlTile({ k }: { k: any }) {
+  const tone = TON_COLOR[k.ton] || colors.muted;
+  const delta = String(k.delta || "");
+  const arrow: IonName = delta.startsWith("+") ? "arrow-up" : delta.startsWith("−") ? "arrow-down" : "remove";
+  const verlauf = (k.verlauf || []).map((p: any) => p.wert);
+  const hatVerlauf = verlauf.filter((v: any) => v != null).length >= 2;
+  return (
+    <View style={styles.tile}>
+      <Text style={styles.tileLabel}>{k.label}</Text>
+      <Text style={[styles.tileValue, { color: k.wert ? colors.text : colors.muted }]}>{k.wert || "–"}</Text>
+      {k.delta ? (
+        <View style={styles.deltaRow}>
+          <Ionicons name={arrow} size={12} color={tone} />
+          <Text style={[styles.deltaText, { color: tone }]}>{delta}</Text>
+          <Text style={styles.tileSub}>zu {k.vorwoche}</Text>
+        </View>
+      ) : (
+        <Text style={styles.tileSub}>{k.vorwoche ? `Vorwoche ${k.vorwoche}` : "kein Vorwochen-Wert"}</Text>
+      )}
+      {k.ziel != null ? <Text style={styles.tileSub}>Ziel {k.ziel} pro Woche</Text> : null}
+      {hatVerlauf ? <Sparkline values={verlauf} color={tone === colors.muted ? colors.accent : tone} height={30} /> : null}
+      {k.hinweis ? <Text style={styles.tileSub}>{k.hinweis}</Text> : null}
+    </View>
+  );
+}
+
+const STUFEN_FARBE: Record<string, string> = {
+  "sehr hart": colors.danger,
+  hart: colors.warning,
+  mittel: colors.accent,
+  locker: colors.success,
+  "ohne Herzfrequenz": colors.muted,
+};
+
 function VerlaufView({ data }: { data: ComebackData }) {
   const h = data.history || {};
   const load: any[] = h.load || [];
   const wellness: any[] = h.wellness || [];
   const lsi: any[] = h.lsi || [];
   const aktivitaet: any[] = h.aktivitaet || [];
+  const stat: any = data.statistik || {};
+  const wochen: any[] = stat.wochen || [];
+  const kennzahlen: any[] = stat.kennzahlen || [];
+  const verteilung: any[] = (stat.verteilung || []).filter((v: any) => v.anzahl > 0);
+  const kraftKarte = kennzahlen.find((k: any) => k.key === "kraft");
 
   const LSI_PALETTE = ["#0285FF", "#E25507", "#00A240", "#8E24AA", "#00838F", "#C62828"];
 
   return (
     <View style={styles.scroll}>
+      {wochen.length ? (
+        <Section title="Wochenvergleich · Volumen, Einheiten, Sätze">
+          <Text style={styles.hint}>
+            Balken = Kraftvolumen der Woche gegen die stärkste Woche. Wochen mit „läuft" sind noch nicht voll.
+          </Text>
+          {kraftKarte?.ziel != null ? (
+            <Text style={styles.hint}>
+              Plan: {kraftKarte.ziel} Kraft-Einheiten pro Woche — letzte 7 Tage: {kraftKarte.wert || "0"}.
+            </Text>
+          ) : null}
+          <WochenTabelle wochen={wochen} />
+        </Section>
+      ) : null}
+
+      {kennzahlen.length ? (
+        <Section title="Kennzahlen · 7 Tage gegen die 7 Tage davor">
+          <Text style={styles.hint}>
+            Grün = Richtung passt (mehr Schlaf/Volumen gut, mehr Ruhepuls/Stress schlecht), rot = gegen die Richtung.
+          </Text>
+          <View style={styles.tileGrid}>
+            {kennzahlen.map((k: any) => (
+              <KennzahlTile key={k.key} k={k} />
+            ))}
+          </View>
+        </Section>
+      ) : null}
+
+      {verteilung.length ? (
+        <Section title="Intensität · 28 Tage">
+          <View style={styles.legendRow}>
+            {verteilung.map((v: any) => (
+              <Chip key={v.stufe} text={`${v.anzahl}× ${v.stufe}`} color={STUFEN_FARBE[v.stufe] || colors.muted} />
+            ))}
+          </View>
+          <Text style={styles.hint}>
+            Stufe aus TRIMP pro Minute. Einheiten ohne Herzfrequenz (Kraft) sind dort nicht bewertbar.
+          </Text>
+        </Section>
+      ) : null}
+
       {load.length ? (
         <Section title="Belastung (akute / chronische Last)">
           <LineChart
@@ -1729,6 +1839,19 @@ const styles = StyleSheet.create({
   legendItem: { flexDirection: "row", alignItems: "center", gap: 5 },
   legendDot: { width: 8, height: 8, borderRadius: 4 },
   legendText: { color: colors.muted, fontSize: 11 },
+  wocheRow: {
+    backgroundColor: colors.surface,
+    borderRadius: 12,
+    padding: 10,
+    gap: 3,
+  },
+  wocheKopf: { flexDirection: "row", alignItems: "center", gap: 6 },
+  wocheKw: { color: colors.text, fontSize: 13, fontWeight: "700", minWidth: 52 },
+  wocheLaufend: { color: colors.accent, fontSize: 10, fontWeight: "700" },
+  wocheZahlen: { color: colors.muted, fontSize: 12, flex: 1 },
+  wocheBalken: { height: 6, borderRadius: 3, backgroundColor: colors.surface2, overflow: "hidden" },
+  wocheFill: { height: 6, borderRadius: 3, backgroundColor: colors.accent },
+  wocheFuss: { color: colors.muted, fontSize: 11 },
   actRow: {
     flexDirection: "row",
     alignItems: "center",
