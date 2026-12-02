@@ -18,6 +18,8 @@ import {
   SPEECH_RESTART_MS,
   SPEECH_SESSION_CAP_MS,
   coalesceForSpeech,
+  meaningfulSpeech,
+  shouldAutoSend,
   speechErrorText,
   takeSentences,
   voiceHooks,
@@ -74,7 +76,11 @@ export default function VoiceMode(props: VoiceModeProps) {
   const [engine, setEngine] = useState("");
   const [metrics, setMetrics] = useState("");
   const [error, setError] = useState("");
-  const [handsfree, setHandsfree] = useState(true);
+  // Freihändig (Sprint 02.12.2026): standardmäßig AUS. Vorher war der Modus
+  // automatisch an — dann schickte jede Sprechpause ohne Zutun eine Nachricht ab
+  // (Per: "Nachrichten senden sich selbst"). Jetzt sendet nur eine EXPLIZITE
+  // Aktion (Orb antippen / Freihändig einschalten).
+  const [handsfree, setHandsfree] = useState(false);
 
   const phaseRef = useRef<Phase>("hoeren");
   const visibleRef = useRef(visible);
@@ -95,7 +101,10 @@ export default function VoiceMode(props: VoiceModeProps) {
   // ab, statt sie im Hintergrund weiterlaufen zu lassen.
   const abortRef = useRef<AbortController | null>(null);
   const wasPlayingRef = useRef(false);
-  const handsfreeRef = useRef(true);
+  const handsfreeRef = useRef(false);
+  // Wurde die aktuelle Äußerung durch eine bewusste Nutzeraktion beendet?
+  // Nur dann darf ohne Freihand-Modus gesendet werden.
+  const userStopRef = useRef(false);
   const silenceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const restartRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const watchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -366,18 +375,29 @@ export default function VoiceMode(props: VoiceModeProps) {
     try { ExpoSpeechRecognitionModule.stop(); } catch { /* schon aus */ }
     // Zu kurz oder nur Satzzeichen ("...", "?"): nichts senden, sondern wieder
     // aufnehmen — sonst entstehen leere Runden im Chat.
-    const meaningful = text.replace(/[^\p{L}\p{N}]+/gu, "");
-    if (meaningful.length < 2) {
+    const meaningful = meaningfulSpeech(text);
+    // Sprint 02.12.2026: ohne Freihand-Modus sendet NUR eine explizite Aktion
+    // (Orb-Tipp). Erkennungs-Stille und das Ende der iOS-Session dürfen keine
+    // Nachricht abschicken — sonst entstehen Runden mit halben Sätzen.
+    if (!shouldAutoSend({ handsfree: handsfreeRef.current, userStop: userStopRef.current, text })) {
+      userStopRef.current = false;
       sentRef.current = false;
-      transcriptRef.current = "";
-      setTranscript("");
-      setPhase("hoeren");
-      if (restartRef.current) clearTimeout(restartRef.current);
-      // 800 ms: erst wenn das Shutdown der Erkennung durch ist, sonst scheitert
-      // start() am noch laufenden Modul und der Modus bliebe stumm.
-      restartRef.current = setTimeout(() => { restartRef.current = null; startListening(); }, 800);
+      if (meaningful.length >= 2) {
+        // Gesprochen, aber nicht abgeschickt: Text bleibt im Transkript stehen,
+        // der Nutzer entscheidet (Orb tippen).
+        transcriptRef.current = text;
+        setTranscript(text);
+        setPhase("pause");
+      } else {
+        transcriptRef.current = "";
+        setTranscript("");
+        setPhase("hoeren");
+        if (restartRef.current) clearTimeout(restartRef.current);
+        restartRef.current = setTimeout(() => { restartRef.current = null; startListening(); }, 800);
+      }
       return;
     }
+    userStopRef.current = false;
     sentRef.current = true;
     turnStartRef.current = Date.now();
     firstAudioRef.current = 0;
@@ -416,6 +436,8 @@ export default function VoiceMode(props: VoiceModeProps) {
    */
   const armSilence = useCallback(() => {
     if (stoppingRef.current) return;
+    // Ohne Freihand-Modus ist Stille KEIN Sendesignal. Der Nutzer beendet selbst.
+    if (!handsfreeRef.current) return;
     if (silenceRef.current) clearTimeout(silenceRef.current);
     silenceRef.current = setTimeout(() => {
       silenceRef.current = null;
@@ -661,6 +683,7 @@ export default function VoiceMode(props: VoiceModeProps) {
 
   const orbPress = () => {
     if (phase === "hoeren") {
+      userStopRef.current = true; // explizite Aktion: hier darf gesendet werden
       finishUtterance();
     } else {
       interrupt();

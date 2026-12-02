@@ -63,6 +63,31 @@ export const SPEECH_RESTART_MS = 900;
 /** iOS beendet Dauer-Sessions nach ~60 s — vorher selbst abschliessen. */
 export const SPEECH_SESSION_CAP_MS = 50000;
 
+/**
+ * Darf die aktuelle Aeusserung JETZT abgeschickt werden?
+ *
+ * Sprint 02.12.2026: Vorher sendete jede Sprechpause (Auto-Silence) und jedes
+ * iOS-Session-Ende die Nachricht ab — Per erlebte "Nachrichten senden sich selbst".
+ * Regel jetzt: senden nur bei
+ *   - Freihand-Modus an (bewusst eingeschaltet), ODER
+ *   - expliziter Nutzeraktion (Orb antippen),
+ * und nur, wenn inhaltlich etwas gesprochen wurde (nicht nur Satzzeichen).
+ *
+ * @param {{ handsfree: boolean, userStop: boolean, text: string }} input
+ */
+export function shouldAutoSend({ handsfree, userStop, text }: { handsfree: boolean; userStop: boolean; text: string }): boolean {
+  if (!handsfree && !userStop) return false;
+  return meaningfulSpeech(text).length >= 2;
+}
+
+/**
+ * Inhaltlicher Kern einer Erkennung ohne Satzzeichen/Leerraum.
+ * "...", "?" und reines Rauschen fallen weg — sonst entstehen leere Runden.
+ */
+export function meaningfulSpeech(text: string | null | undefined): string {
+  return String(text || "").replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
 /** Erkennungssprache des Diktats (KittyAI-Oberflaeche ist deutsch). */
 export const SPEECH_LANG = "de-DE";
 

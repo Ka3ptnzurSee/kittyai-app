@@ -30,6 +30,7 @@ import { openTokenGate, setGateToken } from "./tokenGate";
 import { CHAT_WINDOW_INIT, CHAT_WINDOW_MAX, CHAT_WINDOW_STEP, chatWindowHidden, chatWindowSlice, mirrorOffset, nextAutoWindow, nextManualWindow, shouldAutoLoadOlder } from "./lib";
 import { SPEECH_LANG, SPEECH_RESTART_MS, speechErrorText, voiceHooks } from "./voice";
 import { turnLabel } from "./lib/elapsed";
+import { pollTurn } from "./resume";
 import { File, Paths } from "expo-file-system";
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
 import * as Notifications from "expo-notifications";
@@ -199,6 +200,9 @@ const CHATS_ENC_KEY = "pi-chats-v2.enc";
 const FOLDERS_ENC_KEY = "pi-folders-v1.enc";
 const STREAM_TIMEOUT_MS = 65 * 60 * 1000; // 65 min – über PROMPT_TIMEOUT_MS (60 min), damit der Server-Timeout (fehlgeschlagener Turn) VOR dem Client-Abbruch als Fehler-Event ankommt
 const STREAM_STALL_MS = 45 * 1000; // Kein-Datenfluss-Watchdog: Server pingt alle 15 s → 45 s Stille = Verbindung still gestorben (iOS/Netz tötet Socket ohne EOF). Reconnect/Resume statt ewig hängen.
+// Frist fuer den durabelen Turn-Abruf (resume.ts). Danach gilt der Turn als
+// "laeuft noch" und der 3-s-Session-Sync uebernimmt — keine Fehlerkarte.
+const RESUME_POLL_MS = 4 * 60 * 1000;
 const MAX_REPLY_CHARS = 500000; // OOM-Schutz, hoch genug für echte Antworten (vorher 20 000 → lange Antworten wurden mitten im Wort abgeschnitten)
 const MAX_BUFFER_CHARS = 8 * 1024 * 1024; // SSE-Puffer (ein `done`-Event kann ~135 KB+ tragen)
 const MAX_THINKING_CHARS = 16000; // Denk-Text deckeln (vorher 800 → schnitt Reasoning sichtbar ab)
@@ -1763,6 +1767,39 @@ export default function App() {
   }, [activeChatId, serverUrl, apiToken]);
   // Live-Sync/Reload: finale Antwort aus der Server-Session-Datei holen (überlebt die
   // turnRegistry-TTL) und eine leere/fehlerhafte KI-Bubble damit auffüllen.
+  /** Konfiguration für den durabelen Turn-Abruf (resume.ts). Der Geräte-Token geht nur
+   *  an den eigenen Origin — dieselbe Regel wie authHeaders(). */
+  function resumeCfg() {
+    let eigenerOrigin = false;
+    try {
+      eigenerOrigin = new URL(serverUrl).origin === "https://hashtagweinboehla.de";
+    } catch {
+      eigenerOrigin = false;
+    }
+    return { serverUrl, token: eigenerOrigin && apiToken ? apiToken : "" };
+  }
+
+  /** Turn-Id eines Chats beim Server erfragen (Anker nach App-Neustart). Billig (~100 B). */
+  async function serverTurnIdFor(chatId: string): Promise<string> {
+    const st = await fetchTurnState(chatId);
+    return st && st.running && st.turnId ? String(st.turnId) : "";
+  }
+
+  /** Klient-Diagnose: eine Zeile in client-errors.sqlite (nur Metriken, kein Inhalt). */
+  function logClient(kind: string, extra?: Record<string, unknown>) {
+    try {
+      fetch(`${serverUrl.replace(/\/+$/, "")}/api/client-error`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ kind, phase: "resume", appVersion: APP_VERSION, ...(extra || {}) }),
+      }).catch(() => {
+        /* Diagnose darf die UI nie stören */
+      });
+    } catch {
+      /* egal */
+    }
+  }
+
   /** Billiger Turn-Status (~100 B) statt voller Session (21-26 KB) beim Busy-Polling. */
   async function fetchTurnState(chatId: string): Promise<TurnState | null> {
     try {
@@ -2068,6 +2105,103 @@ export default function App() {
       if (applied && msg && (msg.text || "").trim() && !msg.error) return true;
     }
     return false;
+  }
+
+  // ---------------------------------------------------------------------------
+  // EINHEITLICHER RESUME-PFAD (Sprint 02.12.2026)
+  //
+  // Vorher: send() hatte fuenf verschachtelte Wege (StreamInterrupted 5x,
+  // retriable 3x, Fallback-Stream, reloadFromServer, serverTurnStillRunning).
+  // Jeder baute eine neue SSE-Verbindung auf — sie ueberholten sich, Texte kamen
+  // doppelt oder die Antwort blieb ganz aus (56 von 168 echten Client-Fehlern).
+  //
+  // Jetzt: EIN Abruf auf den durabel gespeicherten Turn. Der Snapshot wird
+  // GESETZT statt angefuegt — dadurch ist ein doppelter Abruf harmlos und ein
+  // Server-Neustart / App-Kill / Funkloch verliert nichts mehr.
+  //
+  // Rueckgabe:
+  //   "done"    = Antwort vollstaendig, Bubble fertig geschrieben
+  //   "running" = Turn laeuft noch (Hintergrund/Stop/Frist) -> busy bleibt
+  //   "gone"    = Server kennt den Turn nicht mehr -> Session laden
+  // ---------------------------------------------------------------------------
+  async function resumeByFetch(
+    chatId: string,
+    aiId: string,
+    opts?: { maxMs?: number; who?: string },
+  ): Promise<"done" | "running" | "gone"> {
+    const st0 = streamStateRef.current[chatId];
+    let turnId = String(st0?.turnId || "");
+    // Kein lokaler Anker (z. B. App wurde vor turn_start beendet): den Server nach
+    // der Turn-Id des Chats fragen, statt blind einen neuen Stream zu starten.
+    if (!turnId) {
+      turnId = (await serverTurnIdFor(chatId)) || "";
+      if (!turnId) return "gone";
+      streamStateRef.current[chatId] = { turnId, lastSeq: 0, clientMessageId: st0?.clientMessageId || "" };
+      persistStreamState(chatId);
+    }
+    const who = opts?.who || "resume";
+    const out = await pollTurn(
+      resumeCfg(),
+      turnId,
+      0, // ab 0: die Bubble wird gesetzt, nicht angefuegt
+      chatId,
+      {
+        maxMs: opts?.maxMs ?? RESUME_POLL_MS,
+        shouldContinue: () => !abortedRef.current.has(chatId) && appStateRef.current === "active",
+      },
+      (folded) => {
+        // Zwischenstand: Text/Aktivitaet setzen (idempotent, kein Anhaengen).
+        if (folded.text) patchMsg(chatId, aiId, (m) => (m.text === folded.text ? m : { ...m, text: folded.text }));
+        if (folded.activity.length) {
+          patchMsg(chatId, aiId, (m) => ({ ...m, activity: folded.activity as unknown as NonNullable<typeof m.activity> }));
+        }
+        if (folded.thinking) {
+          setThinkingByChat((prev) => ((prev[chatId] || "").length >= folded.thinking.length ? prev : { ...prev, [chatId]: folded.thinking.slice(-MAX_THINKING_CHARS) }));
+        }
+        const stat = folded.status || (folded.done ? "" : "Antwort wird geladen …");
+        setStatusByChat((prev) => (prev[chatId] === stat ? prev : { ...prev, [chatId]: stat }));
+      },
+    );
+
+    if (out.kind === "gone") {
+      logClient("resume_fetch_gone", { chatId, turnId, who });
+      return "gone";
+    }
+
+    if (out.kind === "running") {
+      // Turn laeuft weiter (Hintergrund/Stop/Frist): Anker behalten, busy bleibt.
+      streamStateRef.current[chatId] = {
+        turnId,
+        lastSeq: out.snapshot.seq,
+        clientMessageId: streamStateRef.current[chatId]?.clientMessageId || "",
+      };
+      persistStreamState(chatId);
+      return "running";
+    }
+
+    // done: finale Felder aus dem Snapshot setzen (wie der done-Zweig in streamChat).
+    const f = out.folded;
+    const reply = String(f.reply || f.text || "").trim();
+    const finalText = (f.incomplete && reply ? reply + TURN_SEGMENT_SEP + INCOMPLETE_TURN_HINT : reply || "(keine Antwort)").slice(0, MAX_REPLY_CHARS);
+    const bilder = resolveImageList(f.images, serverUrl);
+    patchMsg(chatId, aiId, (m) => ({
+      ...m,
+      text: reply ? finalText : m.text || finalText,
+      activity: f.activity.length ? (f.activity as unknown as NonNullable<typeof m.activity>) : m.activity,
+      dil: f.dil !== undefined ? f.dil : m.dil,
+      images: bilder && bilder.length ? bilder : m.images,
+      error: undefined,
+    }));
+    if (f.thinking.trim()) {
+      setThinkingByChat((prev) => ((prev[chatId] || "").trim() ? prev : { ...prev, [chatId]: f.thinking.slice(-MAX_THINKING_CHARS) }));
+    }
+    setStatusByChat((prev) => ({ ...prev, [chatId]: "" }));
+    delete streamStateRef.current[chatId];
+    persistStreamState(chatId);
+    voiceHooks.done?.(reply);
+    if (speak && !voiceOpenRef.current && reply) speakReply(reply);
+    logClient("resume_fetch_done", { chatId, turnId, who, chars: finalText.length });
+    return "done";
   }
 
   // Prüft, ob der Server-Turn für diesen Chat noch läuft: die letzte Session-Nachricht
@@ -3876,32 +4010,20 @@ export default function App() {
         return;
       }
       if (e instanceof StreamInterrupted) {
-        // Stream still beendet (EOF ohne done/error): gezielt mit Resume an der
-        // Abbruchstelle fortsetzen statt eine „Netzwerk unterbrochen"-Karte zu zeigen.
-        // Max. 5 Versuche mit wachsendem Backoff; währenddessen KEINE Fehlerbubble
-        // (der Server-Turn läuft unabhängig weiter und wird ggf. später gepollt).
-        const backoffs = [1000, 2000, 4000, 8000, 15000];
-        for (let attempt = 0; attempt < backoffs.length; attempt++) {
-          await waitForForeground();
-          if (abortedRef.current.has(chatId)) { setStatusByChat((prev) => ({ ...prev, [chatId]: "" })); return; }
-          await new Promise((r) => setTimeout(r, backoffs[attempt]));
-          if (abortedRef.current.has(chatId)) { setStatusByChat((prev) => ({ ...prev, [chatId]: "" })); return; }
-          const st = streamStateRef.current[chatId];
-          setThinkingByChat((p) => ({ ...p, [chatId]: "" }));
-          try {
-            // lastSeq aus dem REF (nicht aus `e.lastSeq`): ein teilweise erfolgreicher
-            // Resume-Versuch hat den Ref bereits weitergezählt — der feste Wert aus dem
-            // ersten StreamInterrupted würde Deltas doppelt anhängen (Text-Duplikation).
-            await streamChat(finalMessage, chatId, aiId, images, documents, { turnId: st?.turnId || "", lastSeq: st?.lastSeq || 0, canReset: true }, clientMessageId, voice);
-            setStatusByChat((prev) => ({ ...prev, [chatId]: "" }));
-            return;
-          } catch {
-            // Erneut abgebrochen oder Resume nicht möglich → nächster Versuch.
-          }
+        // Stream still beendet (EOF ohne done/error): den durabelen Turn abholen
+        // statt eine neue SSE-Verbindung aufzubauen (Sprint 02.12.2026).
+        setStatusByChat((prev) => ({ ...prev, [chatId]: "Antwort wird geladen …" }));
+        const r = await resumeByFetch(chatId, aiId, { who: "stream_interrupted" });
+        if (r === "done") return;
+        if (r === "running") {
+          turnStillRunning = true;
+          return;
         }
-        // Nach 5 Fehlversuchen keine harte Fehlerkarte. Läuft der Turn serverseitig noch,
-        // busy BEHALTEN (Session-Polling liefert die Antwort nach); ist er tot, erst dann
-        // die „wird nachgeliefert"-Karte zeigen (sonst bliebe die Bubble ewig leer).
+        // gone: Server kennt den Turn nicht mehr -> Session laden (Teilantwort sichtbar).
+        if (await reloadFromServer(chatId)) {
+          setStatusByChat((prev) => ({ ...prev, [chatId]: "" }));
+          return;
+        }
         if (await serverTurnStillRunning(chatId)) {
           turnStillRunning = true;
           setStatusByChat((prev) => ({ ...prev, [chatId]: "Antwort wird geladen …" }));
@@ -3922,48 +4044,28 @@ export default function App() {
         if (appStateRef.current !== "active") {
           setStatusByChat((prev) => ({ ...prev, [chatId]: "Antwort wird geladen …" }));
         }
-        for (let attempt = 1; attempt <= 3; attempt++) {
-          await waitForForeground();
-          if (abortedRef.current.has(chatId)) { setStatusByChat((prev) => ({ ...prev, [chatId]: "" })); return; }
-          try {
-            setStatusByChat((prev) => ({ ...prev, [chatId]: `Antwort wird geladen … (Versuch ${attempt}/3)` }));
-            await new Promise((r) => setTimeout(r, 1200));
-            if (abortedRef.current.has(chatId)) { setStatusByChat((prev) => ({ ...prev, [chatId]: "" })); return; }
-            const st = streamStateRef.current[chatId];
-            // Nur bei Voll-Replay (lastSeq=0) zurücksetzen: dann kommen alle Deltas erneut.
-            // Bei Delta-Resume bleiben die schon gesehenen Teile des Denkvorgangs stehen.
-            if (!st || !st.lastSeq) setThinkingByChat((p) => ({ ...p, [chatId]: "" }));
-            if (st && st.turnId) {
-              // Resumable: an der Abbruchstelle fortsetzen statt von vorn zu streamen.
-              await streamChat(finalMessage, chatId, aiId, images, documents, { turnId: st.turnId, lastSeq: st.lastSeq || 0, canReset: true }, clientMessageId, voice);
-            } else {
-              // Kein turnId bekannt (App evtl. vor turn_start getötet) → Server sucht
-              // den letzten Turn dieses Chats selbst (vermeidet doppeltes Senden).
-              await streamChat(finalMessage, chatId, aiId, images, documents, { turnId: "", lastSeq: 0, canReset: true }, clientMessageId, voice);
-            }
-            setStatusByChat((prev) => ({ ...prev, [chatId]: "" }));
-            return;
-          } catch {
-            // Resume war evtl. nicht möglich (Turn bereits aufgeräumt) → nächster
-            // Versuch ohne Resume als Voll-Replay.
-            delete streamStateRef.current[chatId];
-          }
+        await waitForForeground();
+        if (abortedRef.current.has(chatId)) { setStatusByChat((prev) => ({ ...prev, [chatId]: "" })); return; }
+        // EIN Abruf auf den durabelen Turn statt drei neuer Streams.
+        const r = await resumeByFetch(chatId, aiId, { who: "network" });
+        if (r === "done") return;
+        if (r === "running") {
+          turnStillRunning = true;
+          return;
         }
       }
       setStatusByChat((prev) => ({ ...prev, [chatId]: "" })); // Status nach fehlgeschlagenem Retry löschen (Fallback übernimmt)
-      // Fallback: KEIN neuer Turn! Stattdessen den letzten Turn dieses Chats über
-      // clientMessageId resumen (Voll-Replay), damit nichts doppelt gesendet wird.
+      // Letzter Weg: KEIN neuer Turn und KEIN neuer Stream. Antwort aus der
+      // Server-Session-Datei holen (falls der Turn serverseitig doch fertig wurde).
       await waitForForeground();
       if (abortedRef.current.has(chatId)) return;
-      const st = streamStateRef.current[chatId];
       try {
-        await streamChat(finalMessage, chatId, aiId, images, documents, { turnId: st?.turnId || "", lastSeq: st?.lastSeq || 0, canReset: true }, clientMessageId, voice);
-        setStatusByChat((prev) => ({ ...prev, [chatId]: "" }));
-      } catch (e2) {
-        // Letzter Ausweg: Antwort aus der Server-Session-Datei holen (falls der Turn
-        // serverseitig doch fertig wurde). Nur wenn das fehlschlägt → Fehler-Karte.
-        const filled = await reloadFromServer(chatId);
-        if (filled) { setStatusByChat((prev) => ({ ...prev, [chatId]: "" })); return; }
+        if (await reloadFromServer(chatId)) {
+          setStatusByChat((prev) => ({ ...prev, [chatId]: "" }));
+          return;
+        }
+      } catch { /* naechster Schritt */ }
+      {
         // Turn läuft serverseitig noch (letzte Session-Nachricht ist die User-Nachricht)?
         // Dann ist das KEIN Netzwerkfehler — der Server verarbeitet weiter. Busy behalten,
         // das Session-Polling lädt die Antwort, sobald sie fertig ist (kein „Verbindung unterbrochen").
@@ -3972,7 +4074,7 @@ export default function App() {
           setStatusByChat((prev) => ({ ...prev, [chatId]: "Antwort wird geladen …" }));
           return;
         }
-        const rawMsg = e2 instanceof Error ? e2.message : String(e2);
+        const rawMsg = e instanceof Error ? e.message : String(e);
         // Netzwerk-/Stream-Fehler: NICHT aufgeben. iOS tötet die SSE-Verbindung beim
         // App-Wechsel, der Server-Turn läuft unabhängig weiter. Statt „Verbindung
         // unterbrochen" den Chat busy halten und automatisch neu verbinden — das
