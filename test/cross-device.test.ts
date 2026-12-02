@@ -11,31 +11,31 @@ import { planCrossDeviceAttach } from "../lib.ts";
 
 test("C1: Turn laeuft, Frage und Blase fehlen -> erst Session laden", () => {
   assert.equal(
-    planCrossDeviceAttach({ running: true, turnId: "req-1", hasUserMessage: false, hasAssistantBubble: false }),
+    planCrossDeviceAttach({ running: true, turnId: "req-1", hasUserMessage: false }),
     "load_first",
   );
 });
 
-test("C2: Frage da, Blase fehlt -> anhaengen (Blase wird angelegt)", () => {
+test("C2: Frage da -> anhaengen (Blase wird bei Bedarf angelegt)", () => {
   assert.equal(
-    planCrossDeviceAttach({ running: true, turnId: "req-1", hasUserMessage: true, hasAssistantBubble: false }),
+    planCrossDeviceAttach({ running: true, turnId: "req-1", hasUserMessage: true }),
     "attach",
   );
 });
 
-test("C3: beides da -> anhaengen (normale Fortsetzung)", () => {
+test("C3: Frage da, Blase da -> anhaengen (normale Fortsetzung)", () => {
   assert.equal(
-    planCrossDeviceAttach({ running: true, turnId: "req-1", hasUserMessage: true, hasAssistantBubble: true }),
+    planCrossDeviceAttach({ running: true, turnId: "req-1", hasUserMessage: true }),
     "attach",
   );
 });
 
 test("C4: kein Turn / kein Anker / Nur-Lese -> warten", () => {
-  assert.equal(planCrossDeviceAttach({ running: false, turnId: "req-1", hasUserMessage: true, hasAssistantBubble: true }), "wait");
-  assert.equal(planCrossDeviceAttach({ running: true, turnId: "", hasUserMessage: true, hasAssistantBubble: true }), "wait");
-  assert.equal(planCrossDeviceAttach({ running: true, turnId: "   ", hasUserMessage: true, hasAssistantBubble: true }), "wait");
+  assert.equal(planCrossDeviceAttach({ running: false, turnId: "req-1", hasUserMessage: true }), "wait");
+  assert.equal(planCrossDeviceAttach({ running: true, turnId: "", hasUserMessage: true }), "wait");
+  assert.equal(planCrossDeviceAttach({ running: true, turnId: "   ", hasUserMessage: true }), "wait");
   assert.equal(
-    planCrossDeviceAttach({ running: true, turnId: "req-1", hasUserMessage: true, hasAssistantBubble: true, readOnly: true }),
+    planCrossDeviceAttach({ running: true, turnId: "req-1", hasUserMessage: true, readOnly: true }),
     "wait",
   );
 });

@@ -1692,16 +1692,25 @@ export default function App() {
    *
    * @returns ID der Blase (vorhanden oder neu) — null, wenn keine Frage da ist.
    */
-  function legeTurnBlaseAn(chatId: string): string | null {
+  function legeTurnBlaseAn(chatId: string, frageText?: string): string | null {
     const chat = chatsRef.current.find((c) => c.id === chatId);
     if (!chat) return null;
-    const vorhanden = [...chat.messages].reverse().find((m) => m.role === "assistant" && m.turnId && !m.error);
+    // Blase NUR aus Nachrichten NACH der letzten Frage: sonst haengt sich das zweite
+    // Geraet an die Antwort des VORHERIGEN Turns und ueberschreibt sie mit Text.
+    const letzteFrage = chat.messages.map((m) => m.role).lastIndexOf("user");
+    const vorhanden = chat.messages.slice(letzteFrage + 1).find((m) => m.role === "assistant" && !m.error);
     if (vorhanden) return vorhanden.id;
-    const frage = [...chat.messages].reverse().find((m) => m.role === "user");
-    if (!frage) return null;
+    const frage = letzteFrage >= 0 ? chat.messages[letzteFrage] : null;
     const aiId = uid("a");
-    const aiMsg: Msg = { id: aiId, role: "assistant", text: "", activity: [], turnId: frage.id };
-    patchChat(chatId, (c) => ({ ...c, messages: [...c.messages, aiMsg] }));
+    const aiMsg: Msg = { id: aiId, role: "assistant", text: "", activity: [], turnId: (frage && frage.id) || undefined };
+    // Frage fehlt lokal (anderes Geraet hat gesendet): in DEMSELBEN patchChat anlegen,
+    // sonst ist chatsRef nach dem await noch stale und die Blase haette keinen Kontext.
+    const neueFrage: Msg | null = !frage && frageText ? { id: uid("u"), role: "user", text: frageText } : null;
+    if (!frage && !neueFrage) return null;
+    patchChat(chatId, (c) => ({
+      ...c,
+      messages: [...c.messages, ...(neueFrage ? [neueFrage] : []), aiMsg],
+    }));
     return aiId;
   }
 
@@ -1845,6 +1854,32 @@ export default function App() {
       return werte.length === 1 ? werte[0] : { running: false };
     } catch {
       return null;
+    }
+  }
+
+  /**
+   * Letzte Frage aus der Session holen, OHNE die Antwort anzufassen (Sprint S6).
+   *
+   * `reloadFromServer` verweigert bei `activeTurn === true` (richtig fuer den normalen
+   * Abgleich, toedlich fuer den Live-Anhang: genau dann laeuft der Turn ja). Hier wird
+   * nur der Prompt des anderen Geraets gebraucht — kein Ueberschreiben, kein Guard.
+   *
+   * @returns Text der letzten Frage oder "" (nicht ladbar/keine da).
+   */
+  async function holeLetzteFrage(chatId: string): Promise<string> {
+    try {
+      const base = serverUrl.replace(/\/+$/, "");
+      const res = await fetch(`${base}/api/session/${encodeURIComponent(chatId)}`, {
+        headers: authHeaders(),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) return "";
+      const data = await res.json();
+      const msgs = Array.isArray(data.messages) ? data.messages : [];
+      const letzte = [...msgs].reverse().find((m) => m.role === "user" && String(m.text || "").trim());
+      return letzte ? String(letzte.text) : "";
+    } catch {
+      return "";
     }
   }
 
@@ -2047,13 +2082,14 @@ export default function App() {
         running: true,
         turnId,
         hasUserMessage: !!jetzt?.messages.some((m) => m.role === "user"),
-        hasAssistantBubble: !!jetzt?.messages.some((m) => m.role === "assistant" && m.turnId && !m.error),
         readOnly: !!jetzt?.readOnly,
       });
       let fremdeBlase: string | null = null;
       if (plan === "load_first") {
-        await reloadFromServer(chatId);
-        fremdeBlase = legeTurnBlaseAn(chatId);
+        // Frage des anderen Geraets holen (activeTurn-sicher) und mit der Blase
+        // zusammen anlegen — chatsRef ist direkt nach patchChat noch stale.
+        const frage = await holeLetzteFrage(chatId);
+        fremdeBlase = legeTurnBlaseAn(chatId, frage || undefined);
       } else if (plan === "attach") {
         fremdeBlase = legeTurnBlaseAn(chatId);
       }

@@ -1534,7 +1534,6 @@ export function planCrossDeviceAttach(input: {
   running?: boolean;
   turnId?: string;
   hasUserMessage?: boolean;
-  hasAssistantBubble?: boolean;
   readOnly?: boolean;
 }): "load_first" | "attach" | "wait" {
   if (!input) return "wait";
