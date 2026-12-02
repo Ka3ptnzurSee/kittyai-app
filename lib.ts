@@ -1542,3 +1542,18 @@ export function planCrossDeviceAttach(input: {
   if (!input.hasUserMessage) return "load_first";
   return "attach";
 }
+
+/**
+ * URL fuer das LESENDE Anhaengen an einen Turn (Sprint S6, 02.12.2026).
+ *
+ * Statt POST /api/chat/stream mit `resume` (Sendepfad) holt das zweite Geraet die
+ * fehlenden Events ueber GET und bekommt danach live weiter — ohne die Moeglichkeit,
+ * versehentlich einen neuen Turn zu starten.
+ */
+export function attachUrl(base: string, chatId: string, turnId: string, since = 0): string {
+  const b = String(base || "").replace(/\/+$/, "");
+  const c = encodeURIComponent(String(chatId || ""));
+  const t = encodeURIComponent(String(turnId || ""));
+  const s = Math.max(0, Math.floor(Number(since) || 0));
+  return `${b}/api/chat/${c}/stream?turnId=${t}&since=${s}`;
+}

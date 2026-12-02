@@ -32,7 +32,7 @@ import { SPEECH_LANG, SPEECH_RESTART_MS, speechErrorText, voiceHooks } from "./v
 import { turnLabel } from "./lib/elapsed";
 import { pollTurn } from "./resume";
 // Sprint S6: Entscheidung "Turn eines anderen Geraets anhaengen" (testbar in lib.ts).
-import { planCrossDeviceAttach } from "./lib";
+import { planCrossDeviceAttach, attachUrl } from "./lib";
 import { File, Paths } from "expo-file-system";
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
 import * as Notifications from "expo-notifications";
@@ -2052,7 +2052,7 @@ export default function App() {
     liveResumeRef.current.add(chatId);
     setStatusByChat((prev) => ({ ...prev, [chatId]: "" }));
     try {
-      await streamChat(userMsg.text, chatId, aiMsg.id, [], [], { turnId: ankerTurnId, lastSeq, canReset: true }, st?.clientMessageId);
+      await streamChat(userMsg.text, chatId, aiMsg.id, [], [], { turnId: ankerTurnId, lastSeq, canReset: true }, st?.clientMessageId, undefined, true);
       markBusy(chatId, false);
       return true;
     } catch {
@@ -4209,7 +4209,7 @@ export default function App() {
     }
   }
 
-  async function streamChat(message: string, chatId: string, aiId: string, images: { data: string; mediaType: string }[] = [], documents: { name: string; data: string; mimeType: string }[] = [], resume?: { turnId: string; lastSeq: number; canReset?: boolean }, clientMessageId?: string, voice?: boolean) {
+  async function streamChat(message: string, chatId: string, aiId: string, images: { data: string; mediaType: string }[] = [], documents: { name: string; data: string; mimeType: string }[] = [], resume?: { turnId: string; lastSeq: number; canReset?: boolean }, clientMessageId?: string, voice?: boolean, attach = false) {
     const controller = new AbortController();
     abortControllersRef.current.set(chatId, controller);
     const timer = setTimeout(() => controller.abort(), STREAM_TIMEOUT_MS);
@@ -4225,10 +4225,19 @@ export default function App() {
       patchMsg(chatId, aiId, (m) => ({ ...m, text: "", activity: [] }));
     }
     try {
-    const res = await fetch(`${serverUrl.replace(/\/+$/, "")}/api/chat/stream`, {
-      method: "POST",
+    // Zwei Wege, EIN Event-Handler (Sprint S6):
+    //   attach=true  -> GET /api/chat/<id>/stream?turnId=&since=  (nur lesen, haengt an)
+    //   sonst        -> POST /api/chat/stream                     (senden oder Resume)
+    // Der Attach-Pfad kann keinen neuen Turn starten — genau das war die Gefahr im
+    // POST-Resume, wenn der Server den Turn schon aufgeraeumt hatte.
+    const lesend = Boolean(attach && resume && resume.turnId);
+    const ziel = lesend
+      ? attachUrl(serverUrl, chatId, String(resume?.turnId || ""), lastSeq)
+      : `${serverUrl.replace(/\/+$/, "")}/api/chat/stream`;
+    const res = await fetch(ziel, {
+      method: lesend ? "GET" : "POST",
       headers: authHeaders(),
-      body: JSON.stringify(resume ? { chatId, resume, clientMessageId } : { message, chatId, images, documents, clientMessageId, model, ...(voice ? { voice: true } : {}) }),
+      body: lesend ? undefined : JSON.stringify(resume ? { chatId, resume, clientMessageId } : { message, chatId, images, documents, clientMessageId, model, ...(voice ? { voice: true } : {}) }),
       signal: controller.signal,
     });
 
@@ -4395,6 +4404,14 @@ export default function App() {
           capacity: "Server ausgelastet",
           server_restart: "Server neu gestartet",
         };
+        // Sprint S6: beim LESENDEN Anhaengen ist "Turn ist vorbei" kein Fehler des
+        // Nutzers, sondern ein Zustand. Der Server erzeugt den Turn selbst neu
+        // (Orphan-Retry) — deshalb Statuszeile statt roter Karte.
+        if (kind === "attach_terminal") {
+          const zustand = typeof (e as { state?: unknown }).state === "string" ? String((e as { state?: string }).state) : "";
+          setStatusByChat((prev) => ({ ...prev, [chatId]: zustand === "interrupted" ? "Antwort wird neu erzeugt …" : raw }));
+          return;
+        }
         const label = KIND_LABEL[kind] || classifyError(raw);
         setErrorCard(chatId, aiId, label, isRetryable(raw), "sse_error", raw);
         // Neustart/Engine weg: der Turn kann serverseitig weiterlaufen bzw. die
