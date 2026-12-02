@@ -111,3 +111,35 @@ test("Ausnahmeliste ist verankert: /api/healthcheck wird geparkt, /api/health ni
   await p;
   assert.equal(aufrufe.length, 2);
 });
+
+test("Kaltstart mit 41 parallelen Start-Requests: alle tragen den Token", async () => {
+  const { aufrufe } = await frisch();
+  gateModul.installTokenGate();
+  // Genau die Pfade, die Build 162 ohne Token rausgeschickt hat (aus dem nginx-Log
+  // gemessen: session/* 16, turn-state 8, models/meta/connectors/diag 8, usage 1 …).
+  const startPfade = [
+    "/api/chats?limit=300", "/api/models", "/api/meta", "/api/connectors", "/api/diag",
+    "/api/usage", "/api/usage?chatId=abc&fresh=1",
+    "/api/turn-state?chatId=abc", "/api/turn-state?chatId=def",
+    "/api/session/abc", "/api/session/def", "/api/session/ghi", "/api/session/jkl",
+    "/api/chat/stream", "/api/client-error", "/api/chat-updates",
+    "/api/devices", "/api/connectors/health", "/api/memory", "/api/skills",
+  ];
+  // 20 Pfade + 21 Wiederholungen (die App feuert mehrere Effekte doppelt)
+  const anfragen = [];
+  for (let i = 0; i < 41; i++) {
+    const pfad = startPfade[i % startPfade.length];
+    anfragen.push(globalThis.fetch(`${ORIGIN}/kittyai${pfad}`, { headers: { Accept: "application/json" } }));
+  }
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(aufrufe.length, 0, "vor dem Token darf keine Anfrage rausgehen");
+
+  // Keychain fertig: Token liegt vor, Gate oeffnet
+  gateModul.setGateToken("tok-kaltstart");
+  gateModul.openTokenGate();
+  await Promise.all(anfragen);
+
+  assert.equal(aufrufe.length, 41, "alle 41 Anfragen muessen ankommen");
+  const ohne = aufrufe.filter((a) => new Headers(a.headers).get("X-API-Token") !== "tok-kaltstart");
+  assert.equal(ohne.length, 0, "jede Start-Anfrage braucht den Token");
+});
