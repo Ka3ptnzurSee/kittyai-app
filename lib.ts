@@ -1515,3 +1515,31 @@ export function shouldResumeLive(input: {
   if (!String(input.hasAnchorTurnId || "").trim()) return false;
   return !!input.hasAssistantBubble && !!input.hasUserMessage;
 }
+
+/**
+ * Zweites Geraet: was tun, wenn der Server einen laufenden Turn meldet, die App
+ * ihn aber noch nie gesehen hat? (Sprint S6, 02.12.2026)
+ *
+ * Befund: iPad und iPhone teilen den Chat, aber der Turn-Anker (turnId/lastSeq)
+ * lebte nur im Geraet, das gesendet hat. Das andere Geraet pollte die Session und
+ * zeigte "Antwort wird geladen …" statt live mitzulesen — oder gar nichts, weil es
+ * noch keine Blase fuer den Turn hatte.
+ *
+ *   "load_first" — Frage fehlt lokal: erst Session laden (der Server hat den Prompt
+ *                  schon geschrieben), dann anhaengen.
+ *   "attach"     — Frage da, Blase fehlt oder steht: anhaengen (Bubble ggf. anlegen).
+ *   "wait"       — nichts tun (kein Turn, kein Anker oder Nur-Lese-Chat).
+ */
+export function planCrossDeviceAttach(input: {
+  running?: boolean;
+  turnId?: string;
+  hasUserMessage?: boolean;
+  hasAssistantBubble?: boolean;
+  readOnly?: boolean;
+}): "load_first" | "attach" | "wait" {
+  if (!input) return "wait";
+  if (!input.running || input.readOnly) return "wait";
+  if (!String(input.turnId || "").trim()) return "wait";
+  if (!input.hasUserMessage) return "load_first";
+  return "attach";
+}

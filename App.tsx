@@ -31,6 +31,8 @@ import { CHAT_WINDOW_INIT, CHAT_WINDOW_MAX, CHAT_WINDOW_STEP, chatWindowHidden, 
 import { SPEECH_LANG, SPEECH_RESTART_MS, speechErrorText, voiceHooks } from "./voice";
 import { turnLabel } from "./lib/elapsed";
 import { pollTurn } from "./resume";
+// Sprint S6: Entscheidung "Turn eines anderen Geraets anhaengen" (testbar in lib.ts).
+import { planCrossDeviceAttach } from "./lib";
 import { File, Paths } from "expo-file-system";
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
 import * as Notifications from "expo-notifications";
@@ -1680,6 +1682,29 @@ export default function App() {
     }
   }, [activeChatId, autoMode, serverUrl, authHeaders]);
 
+  /**
+   * Blase fuer einen Turn anlegen, den diese App noch nie gesehen hat (Sprint S6).
+   *
+   * Zweites Geraet (iPad neben dem iPhone): der Turn laeuft, die Frage steht schon in
+   * der Session — aber ohne Blase hat der Live-Anhang keinen Ort, an den der Text
+   * laeuft, und `shouldResumeLive` verweigert den Resume. Ergebnis vorher: das Gerät
+   * pollte die Session und zeigte nur „Antwort wird geladen …".
+   *
+   * @returns ID der Blase (vorhanden oder neu) — null, wenn keine Frage da ist.
+   */
+  function legeTurnBlaseAn(chatId: string): string | null {
+    const chat = chatsRef.current.find((c) => c.id === chatId);
+    if (!chat) return null;
+    const vorhanden = [...chat.messages].reverse().find((m) => m.role === "assistant" && m.turnId && !m.error);
+    if (vorhanden) return vorhanden.id;
+    const frage = [...chat.messages].reverse().find((m) => m.role === "user");
+    if (!frage) return null;
+    const aiId = uid("a");
+    const aiMsg: Msg = { id: aiId, role: "assistant", text: "", activity: [], turnId: frage.id };
+    patchChat(chatId, (c) => ({ ...c, messages: [...c.messages, aiMsg] }));
+    return aiId;
+  }
+
   function patchMsg(chatId: string, msgId: string, fn: (m: Msg) => Msg) {
     setChats((cs) =>
       cs.map((c) =>
@@ -1953,14 +1978,17 @@ export default function App() {
    * (turnId + lastSeq) setzt der SSE-Stream an der letzten Sequenznummer fort: Text,
    * Werkzeug-Zeilen und Status kommen direkt, ohne Lade-Meldungen.
    */
-  async function resumeLiveTurn(chatId: string, opts?: { turnId?: string }): Promise<boolean> {
+  async function resumeLiveTurn(chatId: string, opts?: { turnId?: string; aiMsgId?: string }): Promise<boolean> {
     const st = streamStateRef.current[chatId];
     // Anker darf auch vom Server kommen (turn-state.turnId): nach einem App-Neustart
     // oder wenn der Turn von einem anderen Gerät stammt, gibt es lokal keinen.
     const ankerTurnId = String(opts?.turnId || st?.turnId || "");
     const chat = chatsRef.current.find((c) => c.id === chatId);
     if (!chat || chat.readOnly || chat.remote) return false;
-    const aiMsg = [...chat.messages].reverse().find((m) => m.role === "assistant" && m.turnId && !m.error);
+    // Sprint S6: die Blase kann gerade erst angelegt worden sein (zweites Geraet) —
+    // dann steht sie noch nicht in chatsRef. Der Aufrufer kennt ihre ID.
+    const lokalAi = [...chat.messages].reverse().find((m) => m.role === "assistant" && m.turnId && !m.error);
+    const aiMsg = lokalAi || (opts?.aiMsgId ? ({ id: opts.aiMsgId } as Msg) : undefined);
     const userMsg = [...chat.messages].reverse().find((m) => m.role === "user");
     const erlaubt = shouldResumeLive({
       hasAnchorTurnId: ankerTurnId,
@@ -2010,8 +2038,27 @@ export default function App() {
       abgleichGeprueftRef.current.delete(chatId); // nach dem Turn erneut prüfen dürfen
       markBusy(chatId, true);
       setTurnStart(chatId, state.turnId, state.ageMs, state.queueMs, state.queued);
+      // Sprint S6 (02.12.2026): Turn eines ANDEREN Geraets. Vorher fehlten hier Frage
+      // und Blase, also gab es keinen Anker — das Geraet pollte nur. Jetzt: Frage aus
+      // der Session holen, Blase anlegen, live anhaengen.
+      const turnId = String(state.turnId || "");
+      const jetzt = chatsRef.current.find((c) => c.id === chatId);
+      const plan = planCrossDeviceAttach({
+        running: true,
+        turnId,
+        hasUserMessage: !!jetzt?.messages.some((m) => m.role === "user"),
+        hasAssistantBubble: !!jetzt?.messages.some((m) => m.role === "assistant" && m.turnId && !m.error),
+        readOnly: !!jetzt?.readOnly,
+      });
+      let fremdeBlase: string | null = null;
+      if (plan === "load_first") {
+        await reloadFromServer(chatId);
+        fremdeBlase = legeTurnBlaseAn(chatId);
+      } else if (plan === "attach") {
+        fremdeBlase = legeTurnBlaseAn(chatId);
+      }
       // Erst LIVE fortsetzen (Resume-Anker vorhanden): kein Laden, kein Pollen.
-      if (await resumeLiveTurn(chatId)) return;
+      if (await resumeLiveTurn(chatId, { turnId, aiMsgId: fremdeBlase || undefined })) return;
       // Kein Anker (fremder App-Lauf) → das Session-Polling holt die Antwort, sobald fertig.
       return;
     }
