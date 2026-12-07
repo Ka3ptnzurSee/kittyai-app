@@ -22,6 +22,7 @@ import {
   TextInput,
   TextStyle,
   View,
+  useWindowDimensions,
 } from "react-native";
 import * as Speech from "expo-speech";
 import { setAudioModeAsync, useAudioPlayer } from "expo-audio";
@@ -250,17 +251,20 @@ class StaleFailureDetached extends Error {
 
 // Auswählbare Chat-Modelle (Key = Server-Slug, Label = kurze Anzeige).
 // Reihenfolge = Zyklus beim Tippen auf den Chip.
-const CHAT_MODEL_OPTIONS: { key: string; label: string; deactivated?: boolean }[] = [
+const CHAT_MODEL_OPTIONS: { key: string; label: string; deactivated?: boolean; group?: string }[] = [
   { key: "pro", label: "PRO" },
   { key: "flash", label: "FLASH" },
   // --goeran-options:start--
-  { key: "inkling", label: "INKLING" },
+  { key: "qwen4", label: "QWEN4" },
   // --goeran-options:end--
   // Robotron-Modelle auch offline/ohne /api/models anbieten (Laptop-Tunnel :18444).
   // deactivated: hängen am Laptop-Tunnel → im UI als INAKTIV markiert, nicht wählbar.
   { key: "robotron", label: "ROBOTRON", deactivated: true },
   { key: "robotron2", label: "ROBOTRON2", deactivated: true },
 ];
+
+// Ueberschriften im Modell-Sheet je Herkunft (Reihenfolge = Server-Reihenfolge).
+const MODEL_GROUP_TITLES: Record<string, string> = { kitty: "Kitty", ollama: "Ollama Cloud" };
 
 // Plugins-Untertabs (Connectors/Skills/Agenten/Workflows/Tasks).
 const PLUGIN_TABS: { key: "connectors" | "skills" | "agents" | "workflows" | "tasks"; label: string }[] = [
@@ -904,11 +908,15 @@ export default function App() {
   const [folderSuggestion, setFolderSuggestion] = useState<{ chatId: string; folderId: string; name: string } | null>(null);
   // Modell-Menü
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const win = useWindowDimensions();
+  // Modell-Sheet: mit 31 Eintraegen laeuft die Liste sonst oben aus dem Bild
+  // (Sheet haengt an flex-end, kein Scroll) — PRO/FLASH waren nicht erreichbar.
+  const modelSheetMaxH = Math.max(240, Math.min(560, Math.round(win.height * 0.62)));
   // Auto-Modus (Server-Schalter je Chat): an = Tool-Aufrufe laufen ohne Freigabe-Karten.
   // Zustand liegt auf dem Server (data/auto-mode.json), damit er pro Chat gilt und
   // einen App-/Server-Neustart ueberlebt; hier nur die Anzeige.
   const [autoMode, setAutoMode] = useState(false);
-  const [dynamicModels, setDynamicModels] = useState<{ key: string; label: string; deactivated?: boolean }[]>([]);
+  const [dynamicModels, setDynamicModels] = useState<{ key: string; label: string; deactivated?: boolean; group?: string }[]>([]);
   // Chat umbenennen
   const [renameChatId, setRenameChatId] = useState<string | null>(null);
   const [renameInput, setRenameInput] = useState("");
@@ -2365,7 +2373,7 @@ export default function App() {
       if (!res.ok) return;
       const data = await res.json();
       if (Array.isArray(data.models) && data.models.length) {
-        setDynamicModels(data.models.map((m: any) => ({ key: String(m.key || ""), label: String(m.label || m.key || "").toUpperCase(), ...(m.deactivated === true ? { deactivated: true } : {}) })));
+        setDynamicModels(data.models.map((m: any) => ({ key: String(m.key || ""), label: String(m.label || m.key || "").toUpperCase(), ...(m.deactivated === true ? { deactivated: true } : {}), ...(m.group ? { group: String(m.group) } : {}) })));
         // Server-Standardmodell übernehmen (aktuell "flash") — damit App und
         // WhatsApp-Brücke immer dasselbe Default-Modell zeigen.
         const dflt = String(data.default || "");
@@ -2404,8 +2412,23 @@ export default function App() {
     }
   }
 
-  function modelOptions(): { key: string; label: string; deactivated?: boolean }[] {
+  function modelOptions(): { key: string; label: string; deactivated?: boolean; group?: string }[] {
     return dynamicModels.length ? dynamicModels : CHAT_MODEL_OPTIONS;
+  }
+  // Modelle nach Herkunft gruppieren (Server liefert group: "kitty" | "ollama").
+  // Ohne group (alte Server/statische Liste) bleibt es eine einzige Liste.
+  function modelSections(): { title: string; items: ReturnType<typeof modelOptions> }[] {
+    const order: string[] = [];
+    const buckets = new Map<string, ReturnType<typeof modelOptions>>();
+    for (const o of modelOptions()) {
+      const title = MODEL_GROUP_TITLES[o.group || ""] || "";
+      if (!buckets.has(title)) {
+        buckets.set(title, []);
+        order.push(title);
+      }
+      buckets.get(title)!.push(o);
+    }
+    return order.map((title) => ({ title, items: buckets.get(title)! }));
   }
   // Ist der Slug vom Server als deaktiviert gemeldet (oder statisch markiert)?
   function isModelDeactivated(key: string): boolean {
@@ -6020,19 +6043,26 @@ export default function App() {
           <Pressable style={styles.attachSheet} onPress={() => {}} accessibilityElementsHidden>
             <View style={styles.attachSheetHandle} />
             <Text style={styles.attachSheetTitle}>Modell auswählen</Text>
-            {modelOptions().map((o) => (
-              <Pressable
-                key={o.key}
-                disabled={!!o.deactivated}
-                onPress={() => setActiveModel(o.key)}
-                style={[styles.modelMenuItem, activeModel === o.key && styles.modelMenuItemActive]}
-               accessibilityRole="button" accessibilityLabel={`Modell ${o.label}`} accessibilityState={{ selected: activeModel === o.key }}>
-                <Text style={[styles.modelMenuItemText, activeModel === o.key && styles.modelMenuItemTextActive, o.deactivated && styles.modelMenuItemTextDeactivated]}>
-                  {o.label}{o.deactivated ? "  ·  INAKTIV" : ""}
-                </Text>
-                {activeModel === o.key ? <Ionicons name="checkmark" size={18} color={colors.accent} /> : o.deactivated ? <Ionicons name="close-circle-outline" size={16} color={colors.muted} /> : null}
-              </Pressable>
-            ))}
+            <ScrollView style={{ maxHeight: modelSheetMaxH }} showsVerticalScrollIndicator contentContainerStyle={styles.modelMenuContent}>
+              {modelSections().map((sec) => (
+                <View key={sec.title || "alle"}>
+                  {sec.title ? <Text style={styles.modelGroupTitle}>{sec.title}</Text> : null}
+                  {sec.items.map((o) => (
+                    <Pressable
+                      key={o.key}
+                      disabled={!!o.deactivated}
+                      onPress={() => { setActiveModel(o.key); setModelMenuOpen(false); }}
+                      style={[styles.modelMenuItem, activeModel === o.key && styles.modelMenuItemActive]}
+                      accessibilityRole="button" accessibilityLabel={`Modell ${o.label}`} accessibilityState={{ selected: activeModel === o.key }}>
+                      <Text style={[styles.modelMenuItemText, activeModel === o.key && styles.modelMenuItemTextActive, o.deactivated && styles.modelMenuItemTextDeactivated]}>
+                        {o.label}{o.deactivated ? "  ·  INAKTIV" : ""}
+                      </Text>
+                      {activeModel === o.key ? <Ionicons name="checkmark" size={18} color={colors.accent} /> : o.deactivated ? <Ionicons name="close-circle-outline" size={16} color={colors.muted} /> : null}
+                    </Pressable>
+                  ))}
+                </View>
+              ))}
+            </ScrollView>
           </Pressable>
         </Pressable>
       </Modal>
@@ -6583,6 +6613,8 @@ const styles = StyleSheet.create({
   loginBtnText: { fontSize: 12, fontWeight: "700", color: colors.accent },
   metaDot: { width: 9, height: 9, borderRadius: 5 },
   // Modell-Menü
+  modelMenuContent: { paddingBottom: 6 },
+  modelGroupTitle: { fontSize: 11, fontWeight: "700", letterSpacing: 0.6, color: colors.muted, textTransform: "uppercase", marginTop: 10, marginBottom: 2, paddingHorizontal: 6 },
   modelMenuItem: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 13, paddingHorizontal: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
   modelMenuItemActive: { backgroundColor: colors.accentSoft, borderRadius: 10, paddingHorizontal: 10 },
   modelMenuItemText: { fontSize: 15, color: colors.text },
