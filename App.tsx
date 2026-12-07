@@ -51,7 +51,7 @@ import LoginScreen from "./LoginScreen";
 import { preloadFonts } from "./fonts";
 import { perfAdd, perfEnd, perfStart, takePerfSamples, moduleStartedAt } from "./perf";
 import { ScrollPilot } from "./scrollPilot";
-import { Utf8Decoder, SseParser, argSummary, breakLongLines, breakUnbreakable, relativeTime, uid, cronLabel, presetCron, WEEKDAYS_DE, toolMeta, applyPermission, classifyError, isRetryable, deriveTitle, absoluteImageUri, setImageBaseUrl, tooTall, normalizeBlankRuns, stripDilFences, isBlankAiMessage, compactChatsForStorage, preferServerAttachments, shouldResumeLive, mergeServerTail, longestTurnText, turnTextOfLastTurn, collapseTurnBubbles, INCOMPLETE_TURN_HINT, TURN_SEGMENT_SEP, sanitizeLoadedMessages, stripErrorFlags, filterChatsBySource, chatSourceCounts, MAX_BUBBLE_PT, BUBBLE_PREVIEW_PT, COLLAPSED_HINT, shouldCollapseBubble, healTruncatedMessages, createOpenedRegistry, isRestartErrorKind, isRestartErrorText, RESTART_RELOAD_DELAYS_MS, type ChatSourceFilter, type CronPreset, type PermissionRequest } from "./lib";
+import { Utf8Decoder, SseParser, argSummary, breakLongLines, breakUnbreakable, relativeTime, uid, cronLabel, presetCron, WEEKDAYS_DE, toolMeta, applyPermission, classifyError, isRetryable, deriveTitle, absoluteImageUri, setImageBaseUrl, tooTall, normalizeBlankRuns, stripDilFences, isBlankAiMessage, compactChatsForStorage, preferServerAttachments, shouldResumeLive, mergeServerTail, longestTurnText, turnTextOfLastTurn, collapseTurnBubbles, INCOMPLETE_TURN_HINT, TURN_SEGMENT_SEP, sanitizeLoadedMessages, stripErrorFlags, filterChatsBySource, chatSourceCounts, modelSections, modelSheetMaxHeight, type ModelOption, MAX_BUBBLE_PT, BUBBLE_PREVIEW_PT, COLLAPSED_HINT, shouldCollapseBubble, healTruncatedMessages, createOpenedRegistry, isRestartErrorKind, isRestartErrorText, RESTART_RELOAD_DELAYS_MS, type ChatSourceFilter, type CronPreset, type PermissionRequest } from "./lib";
 import { Dil, DilBereich, DilRichText } from "./Dil";
 import { SichererBlock } from "./SichererBlock";
 import { aiFontFamily, colors, monoFontFamily, oaicolors, uiFontFamily } from "./theme";
@@ -251,7 +251,7 @@ class StaleFailureDetached extends Error {
 
 // Auswählbare Chat-Modelle (Key = Server-Slug, Label = kurze Anzeige).
 // Reihenfolge = Zyklus beim Tippen auf den Chip.
-const CHAT_MODEL_OPTIONS: { key: string; label: string; deactivated?: boolean; group?: string }[] = [
+const CHAT_MODEL_OPTIONS: ModelOption[] = [
   { key: "pro", label: "PRO" },
   { key: "flash", label: "FLASH" },
   // --goeran-options:start--
@@ -262,9 +262,6 @@ const CHAT_MODEL_OPTIONS: { key: string; label: string; deactivated?: boolean; g
   { key: "robotron", label: "ROBOTRON", deactivated: true },
   { key: "robotron2", label: "ROBOTRON2", deactivated: true },
 ];
-
-// Ueberschriften im Modell-Sheet je Herkunft (Reihenfolge = Server-Reihenfolge).
-const MODEL_GROUP_TITLES: Record<string, string> = { kitty: "Kitty", ollama: "Ollama Cloud" };
 
 // Plugins-Untertabs (Connectors/Skills/Agenten/Workflows/Tasks).
 const PLUGIN_TABS: { key: "connectors" | "skills" | "agents" | "workflows" | "tasks"; label: string }[] = [
@@ -911,12 +908,12 @@ export default function App() {
   const win = useWindowDimensions();
   // Modell-Sheet: mit 31 Eintraegen laeuft die Liste sonst oben aus dem Bild
   // (Sheet haengt an flex-end, kein Scroll) — PRO/FLASH waren nicht erreichbar.
-  const modelSheetMaxH = Math.max(240, Math.min(560, Math.round(win.height * 0.62)));
+  const modelSheetMaxH = modelSheetMaxHeight(win.height);
   // Auto-Modus (Server-Schalter je Chat): an = Tool-Aufrufe laufen ohne Freigabe-Karten.
   // Zustand liegt auf dem Server (data/auto-mode.json), damit er pro Chat gilt und
   // einen App-/Server-Neustart ueberlebt; hier nur die Anzeige.
   const [autoMode, setAutoMode] = useState(false);
-  const [dynamicModels, setDynamicModels] = useState<{ key: string; label: string; deactivated?: boolean; group?: string }[]>([]);
+  const [dynamicModels, setDynamicModels] = useState<ModelOption[]>([]);
   // Chat umbenennen
   const [renameChatId, setRenameChatId] = useState<string | null>(null);
   const [renameInput, setRenameInput] = useState("");
@@ -2412,23 +2409,13 @@ export default function App() {
     }
   }
 
-  function modelOptions(): { key: string; label: string; deactivated?: boolean; group?: string }[] {
+  function modelOptions(): ModelOption[] {
     return dynamicModels.length ? dynamicModels : CHAT_MODEL_OPTIONS;
   }
   // Modelle nach Herkunft gruppieren (Server liefert group: "kitty" | "ollama").
-  // Ohne group (alte Server/statische Liste) bleibt es eine einzige Liste.
-  function modelSections(): { title: string; items: ReturnType<typeof modelOptions> }[] {
-    const order: string[] = [];
-    const buckets = new Map<string, ReturnType<typeof modelOptions>>();
-    for (const o of modelOptions()) {
-      const title = MODEL_GROUP_TITLES[o.group || ""] || "";
-      if (!buckets.has(title)) {
-        buckets.set(title, []);
-        order.push(title);
-      }
-      buckets.get(title)!.push(o);
-    }
-    return order.map((title) => ({ title, items: buckets.get(title)! }));
+  // Logik + Tests: lib.ts modelSections() / test/modelsheet.test.ts
+  function modelSectionsForSheet(): { title: string; items: ModelOption[] }[] {
+    return modelSections(modelOptions());
   }
   // Ist der Slug vom Server als deaktiviert gemeldet (oder statisch markiert)?
   function isModelDeactivated(key: string): boolean {
@@ -6044,7 +6031,7 @@ export default function App() {
             <View style={styles.attachSheetHandle} />
             <Text style={styles.attachSheetTitle}>Modell auswählen</Text>
             <ScrollView style={{ maxHeight: modelSheetMaxH }} showsVerticalScrollIndicator contentContainerStyle={styles.modelMenuContent}>
-              {modelSections().map((sec) => (
+              {modelSectionsForSheet().map((sec) => (
                 <View key={sec.title || "alle"}>
                   {sec.title ? <Text style={styles.modelGroupTitle}>{sec.title}</Text> : null}
                   {sec.items.map((o) => (

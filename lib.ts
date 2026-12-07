@@ -1265,6 +1265,51 @@ export function filterChatsBySource<T extends { source?: string; remote?: boolea
   return chats.filter((c) => src(c) === filter);
 }
 
+// ---------------------------------------------------------------------------
+// Modell-Sheet (Bottom-Sheet in App.tsx)
+// ---------------------------------------------------------------------------
+// Befund 07.12.2026 (Per: „auswahl irgendwie verbuggt, zu viele modelle?"): Mit den
+// 26 Ollama-Cloud-Modellen standen 31 Eintraege in EINER Liste. Das Sheet haengt an
+// `justifyContent: flex-end` und hatte keinen Scroll — 31 × ~45 pt ≈ 1.395 pt passen
+// nicht in 852 pt Fensterhoehe, die oberen Eintraege (PRO, FLASH) lagen ausserhalb des
+// Bildes und waren nicht waehlbar. Deshalb: Hoehe begrenzen + nach Herkunft gruppieren.
+export type ModelOption = { key: string; label: string; deactivated?: boolean; group?: string };
+
+/** Ueberschrift je Server-Gruppe; unbekannte/fehlende group → keine Ueberschrift. */
+export const MODEL_GROUP_TITLES: Record<string, string> = { kitty: "Kitty", ollama: "Ollama Cloud" };
+
+/**
+ * Modelle in Abschnitte teilen (Reihenfolge = erste Vorkunft je Gruppe, innerhalb der
+ * Gruppe Server-Reihenfolge). Nicht zusammenhaengende Gruppen landen im selben Abschnitt,
+ * damit nie zwei gleichnamige Ueberschriften untereinander stehen.
+ */
+export function modelSections(options: ModelOption[]): { title: string; items: ModelOption[] }[] {
+  const order: string[] = [];
+  const buckets = new Map<string, ModelOption[]>();
+  for (const o of options) {
+    const title = MODEL_GROUP_TITLES[o?.group || ""] || "";
+    let bucket = buckets.get(title);
+    if (!bucket) {
+      bucket = [];
+      buckets.set(title, bucket);
+      order.push(title);
+    }
+    bucket.push(o);
+  }
+  return order.map((title) => ({ title, items: buckets.get(title) as ModelOption[] }));
+}
+
+/**
+ * Scroll-Hoehe des Modell-Sheets: 62 % der Fensterhoehe, geklemmt auf 240–560 pt.
+ * 240 = mindestens waehlbarer Ausschnitt, 560 = Sheet soll nie den ganzen Chat
+ * verdecken. Ungueltige Hoehen (0/NaN) fallen auf 240 statt auf 0 (unsichtbar).
+ */
+export function modelSheetMaxHeight(windowHeight: number): number {
+  const h = Number(windowHeight);
+  if (!Number.isFinite(h) || h <= 0) return 240;
+  return Math.max(240, Math.min(560, Math.round(h * 0.62)));
+}
+
 /** Anzahl je Filter für die Chips — damit nie unklar ist, WARUM ein Chat fehlt. */
 export function chatSourceCounts<T extends { source?: string; remote?: boolean }>(
   chats: T[],
