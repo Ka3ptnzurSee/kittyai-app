@@ -1,0 +1,115 @@
+[
+ {
+  "name": "iphone-390",
+  "w": 390,
+  "h": 844,
+  "geoeffnet": true,
+  "leer": {
+   "breite": 390,
+   "hoehe": 844,
+   "docUeberlauf": 0,
+   "ueberlaufElemente": 24,
+   "textAbgeschnitten": 0,
+   "abgeschnittenBeispiele": [],
+   "ueberlaufBeispiele": [
+    "div.css-146c3p1 r-dnmrzs r-1udh08x r-1udbk01",
+    "div.css-146c3p1 r-dnmrzs r-1udh08x r-1udbk01",
+    "div.css-146c3p1 r-dnmrzs r-1udh08x r-1udbk01"
+   ],
+   "listeSichtbar": true,
+   "chatLeerText": false,
+   "chatsZahl": 16
+  },
+  "offen": {
+   "breite": 390,
+   "hoehe": 844,
+   "docUeberlauf": 0,
+   "ueberlaufElemente": 0,
+   "textAbgeschnitten": 0,
+   "abgeschnittenBeispiele": [],
+   "ueberlaufBeispiele": [],
+   "listeSichtbar": true,
+   "chatLeerText": false,
+   "chatsZahl": 1
+  },
+  "errs": []
+ },
+ {
+  "name": "ipad-hoch-1024",
+  "w": 1024,
+  "h": 1366,
+  "geoeffnet": true,
+  "leer": {
+   "breite": 1024,
+   "hoehe": 1366,
+   "docUeberlauf": 0,
+   "ueberlaufElemente": 24,
+   "textAbgeschnitten": 0,
+   "abgeschnittenBeispiele": [],
+   "ueberlaufBeispiele": [
+    "div.css-146c3p1 r-dnmrzs r-1udh08x r-1udbk01",
+    "div.css-146c3p1 r-dnmrzs r-1udh08x r-1udbk01",
+    "div.css-146c3p1 r-dnmrzs r-1udh08x r-1udbk01"
+   ],
+   "listeSichtbar": true,
+   "chatLeerText": true,
+   "chatsZahl": 16
+  },
+  "offen": {
+   "breite": 1024,
+   "hoehe": 1366,
+   "docUeberlauf": 0,
+   "ueberlaufElemente": 24,
+   "textAbgeschnitten": 0,
+   "abgeschnittenBeispiele": [],
+   "ueberlaufBeispiele": [
+    "div.css-146c3p1 r-dnmrzs r-1udh08x r-1udbk01",
+    "div.css-146c3p1 r-dnmrzs r-1udh08x r-1udbk01",
+    "div.css-146c3p1 r-dnmrzs r-1udh08x r-1udbk01"
+   ],
+   "listeSichtbar": true,
+   "chatLeerText": false,
+   "chatsZahl": 17
+  },
+  "errs": []
+ },
+ {
+  "name": "ipad-quer-1366",
+  "w": 1366,
+  "h": 1024,
+  "geoeffnet": true,
+  "leer": {
+   "breite": 1366,
+   "hoehe": 1024,
+   "docUeberlauf": 0,
+   "ueberlaufElemente": 24,
+   "textAbgeschnitten": 0,
+   "abgeschnittenBeispiele": [],
+   "ueberlaufBeispiele": [
+    "div.css-146c3p1 r-dnmrzs r-1udh08x r-1udbk01",
+    "div.css-146c3p1 r-dnmrzs r-1udh08x r-1udbk01",
+    "div.css-146c3p1 r-dnmrzs r-1udh08x r-1udbk01"
+   ],
+   "listeSichtbar": true,
+   "chatLeerText": true,
+   "chatsZahl": 16
+  },
+  "offen": {
+   "breite": 1366,
+   "hoehe": 1024,
+   "docUeberlauf": 0,
+   "ueberlaufElemente": 24,
+   "textAbgeschnitten": 0,
+   "abgeschnittenBeispiele": [],
+   "ueberlaufBeispiele": [
+    "div.css-146c3p1 r-dnmrzs r-1udh08x r-1udbk01",
+    "div.css-146c3p1 r-dnmrzs r-1udh08x r-1udbk01",
+    "div.css-146c3p1 r-dnmrzs r-1udh08x r-1udbk01"
+   ],
+   "listeSichtbar": true,
+   "chatLeerText": false,
+   "chatsZahl": 17
+  },
+  "errs": []
+ }
+]

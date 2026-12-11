@@ -5211,7 +5211,12 @@ export default function App() {
   const folderScoped = folderFilter ? sortedChats.filter((c) => c.folderId === folderFilter) : sortedChats;
   // Server-Verläufe (andere Geräte, WhatsApp, Terminal) hinten dran; in einem Ordner
   // haben sie nichts zu suchen (sie gehören keinem Projektordner).
-  const mergedChats = [...folderScoped, ...(folderFilter ? [] : remoteChats)].sort((a, b) => b.updatedAt - a.updatedAt);
+  // Ein Chat, den es lokal UND als Server-Huelle gibt, darf nur EINMAL in der Liste stehen:
+  // vorher stand er doppelt (einmal mit Verlauf, einmal ohne) — ein Klick auf die
+  // Huelle oeffnete dann scheinbar einen leeren Chat (gemessen im Web-Export, iPad).
+  const lokalIds = new Set(folderScoped.map((c) => c.id));
+  const nurServer = (folderFilter ? [] : remoteChats).filter((c) => !lokalIds.has(c.id));
+  const mergedChats = [...folderScoped, ...nurServer].sort((a, b) => b.updatedAt - a.updatedAt);
   // Filter + Zaehler kommen aus lib.ts (getestet). Die Zähler stehen im Chip, damit
   // sofort sichtbar ist, wie viele Verläufe hinter welcher Ansicht liegen.
   const sourceCounts = chatSourceCounts(mergedChats);
@@ -5222,14 +5227,14 @@ export default function App() {
   // Volltext-Index ueber Titel, Vorschau und Nachrichten (nur lokale Verlaeufe —
   // Server-Verlaeufe haben hier keinen Text, sie bleiben ueber /api/chats suchbar).
   const searchDocs = useMemo(
-    () => buildIndex([...folderScoped, ...(folderFilter ? [] : remoteChats)].map((c) => ({
+    () => buildIndex([...folderScoped, ...nurServer].map((c) => ({
       id: c.id,
       title: c.title,
       preview: c.preview,
       updatedAt: c.updatedAt,
       messages: c.messages,
     }))),
-    [folderScoped, remoteChats, folderFilter],
+    [folderScoped, nurServer, folderFilter],
   );
   const searchedChats = (() => {
     const q = chatSearch.trim();
