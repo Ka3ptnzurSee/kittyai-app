@@ -118,14 +118,18 @@ test("7 — Streaming: offener Fence ist pending, kein parseError, geparster Tei
   assert.ok(b.json, "vollständiges aber ungeschlossenes JSON wird schon gerendert");
 });
 
-test("8 — Streaming: halbes JSON bleibt still (kein Fehler-Block)", () => {
+test("8 — Streaming: halbes JSON wird repariert, aber kein harter Fehler", () => {
+  // Seit der Reparatur (dilrepair.ts) wird der abgeschnittene Block geschlossen statt
+  // verworfen — der fertige Teil ist sofort sichtbar. Wichtig bleibt: kein Fehler-Block
+  // und pending=true, damit der Renderer weiter streamt.
   const half = '```dil\n{"type":"Col","children":[{"type":"Te';
   const b = splitDilBlocks(half)[0];
   assert.equal(b.kind, "dil");
   if (b.kind !== "dil") return;
   assert.equal(b.pending, true);
-  assert.equal(b.json, null);
   assert.equal(b.parseError, undefined, "beim Streamen kein harter Fehler");
+  assert.notEqual(b.json, null, "abgeschnittener Block wird repariert statt verworfen");
+  assert.equal((b.json as { type?: string }).type, "Col");
 });
 
 test("9 — geschlossener Fence ist nicht pending", () => {

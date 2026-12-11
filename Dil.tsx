@@ -1532,12 +1532,7 @@ export function DilRichText({ text, onAction }: { text: string; onAction?: (text
           return <Text key={i} style={styles.fallbackText}>…</Text>;
         }
         if (b.parseError || b.json == null) {
-          return (
-            <View key={i} style={styles.fallback}>
-              <Text style={styles.fallbackText}>⚠️ Interaktive Ansicht fehlerhaft</Text>
-              <Text style={styles.fallbackRaw} numberOfLines={6}>{b.raw}</Text>
-            </View>
-          );
+          return <DilFehlerKarte key={i} roh={b.raw} grund={b.parseError} />;
         }
         return <Dil key={i} json={b.json} onAction={onAction} />;
       })}
@@ -1546,11 +1541,40 @@ export function DilRichText({ text, onAction }: { text: string; onAction?: (text
   );
 }
 
+
+/**
+ * Fehlerkarte für einen DIL-Block, der auch nach der Reparatur (dilrepair.ts) nicht
+ * parsebar ist — z. B. wenn das Modell Prosa in einen ```dil-Fence schreibt.
+ * Zeigt den Grund in Klartext und den Rohtext; „als Text anzeigen" macht den ganzen
+ * Block sichtbar und kopierbar, statt ihn hinter 6 Zeilen abzuschneiden.
+ */
+export function DilFehlerKarte({ roh, grund }: { roh: string; grund?: string }) {
+  const [offen, setOffen] = useState(false);
+  return (
+    <View style={styles.fallback}>
+      <Text style={styles.fallbackText}>⚠️ Interaktive Ansicht fehlerhaft</Text>
+      <Text style={styles.fallbackGrund}>
+        {grund === "kein_json"
+          ? "Der Block enthält Text statt JSON."
+          : grund === "leer"
+            ? "Der Block ist leer."
+            : "Das JSON ließ sich nicht schließen (auch nach Reparatur)."}
+      </Text>
+      <Text style={styles.fallbackRaw} numberOfLines={offen ? undefined : 6}>{roh}</Text>
+      <Pressable onPress={() => setOffen((o) => !o)} accessibilityRole="button" hitSlop={8}>
+        <Text style={styles.fallbackToggle}>{offen ? "weniger anzeigen" : "als Text anzeigen"}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 // ───────────────────────────── Styles ─────────────────────────────
 
 const styles = StyleSheet.create({
   root: { gap: 8 },
   text: { color: colors.text, fontSize: 17, lineHeight: 26, fontFamily: aiFontFamily },
+  fallbackGrund: { color: colors.muted, fontSize: 13, marginTop: 2, marginBottom: 4 },
+  fallbackToggle: { color: colors.accent, fontSize: 13, marginTop: 6, fontWeight: "600" },
   button: { alignSelf: "flex-start", paddingHorizontal: 16, paddingVertical: 10 },
   input: {
     borderWidth: 1,

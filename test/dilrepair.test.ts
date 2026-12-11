@@ -1,0 +1,108 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dilReparieren, ohneTrailingCommas, reparaturKandidaten, schliesseAbgeschnitten } from "../dilrepair.ts";
+
+const korpus = JSON.parse(
+  readFileSync(new URL("./fixtures-dil-korpus.json", import.meta.url), "utf8"),
+) as { gut: string[]; kaputt: { roh: string; fehler: string }[] };
+
+test("Korpus: alle 481 intakten Fences bleiben unveraendert (keine falsche Reparatur)", () => {
+  let unveraendert = 0;
+  for (const roh of korpus.gut) {
+    const r = dilReparieren(roh);
+    assert.equal(r.ok, true, `gut-Fence muss parsen: ${roh.slice(0, 60)}`);
+    assert.equal(r.repariert, false, `gut-Fence darf nicht als repariert gelten: ${roh.slice(0, 60)}`);
+    unveraendert += 1;
+  }
+  assert.equal(unveraendert, korpus.gut.length);
+  assert.ok(unveraendert >= 400, `Korpus zu klein: ${unveraendert}`);
+});
+
+test("Korpus: alle abgeschnittenen Fences werden repariert, Prosa bleibt Text", () => {
+  let repariert = 0;
+  const gruende: Record<string, number> = {};
+  for (const k of korpus.kaputt) {
+    const r = dilReparieren(k.roh);
+    if (r.ok) {
+      repariert += 1;
+      assert.equal(typeof r.json, "object");
+    } else {
+      gruende[r.grund || "?"] = (gruende[r.grund || "?"] || 0) + 1;
+    }
+  }
+  // Gemessen 11.12.2026: 68 von 72 reparierbar, 4 sind Prosa im ```dil-Fence.
+  assert.ok(repariert >= 68, `nur ${repariert} von ${korpus.kaputt.length} repariert`);
+  assert.deepEqual(gruende, { kein_json: 4 });
+});
+
+test("abgeschnittener String wird geschlossen und bleibt lesbar", () => {
+  const r = dilReparieren('{"type":"Table","props":{"columns":["Woche","Ums');
+  assert.equal(r.ok, true);
+  assert.equal(r.repariert, true);
+  assert.equal((r.json as any).type, "Table");
+  assert.deepEqual((r.json as any).props.columns, ["Woche", "Ums"]);
+});
+
+test("abgeschnittene Verschachtelung wird geschlossen, Fragment faellt weg", () => {
+  const r = dilReparieren('{"type":"Col","props":{},"children":[{"type":"Text","props":{"text":"Hallo"}},{"ty');
+  assert.equal(r.ok, true);
+  const j = r.json as any;
+  assert.equal(j.type, "Col");
+  assert.equal(j.children.length, 1);
+  assert.equal(j.children[0].props.text, "Hallo");
+});
+
+test("Trailing Commas werden entfernt (auch vor ] und })", () => {
+  assert.equal(ohneTrailingCommas('{"a":1,}'), '{"a":1}');
+  assert.equal(ohneTrailingCommas('{"a":[1,2,],}'), '{"a":[1,2]}');
+  const r = dilReparieren('{"type":"List","props":{"items":[{"label":"a"},]}}');
+  assert.equal(r.ok, true);
+  assert.equal(r.repariert, true);
+});
+
+test("Komma im String wird NICHT als Trailing Comma entfernt", () => {
+  const roh = '{"text":"a, } b,","x":[1,]}';
+  assert.equal(ohneTrailingCommas(roh), '{"text":"a, } b,","x":[1]}');
+});
+
+test("Escape am Ende wird abgeschnitten statt zu raten", () => {
+  const r = dilReparieren('{"text":"abc\\');
+  assert.equal(r.ok, true);
+  assert.equal((r.json as any).text, "abc");
+});
+
+test("Prosa im dil-Fence wird NICHT zu JSON gemacht", () => {
+  const r = dilReparieren("3. `activity.result` riesig — **unwahrscheinlich**");
+  assert.equal(r.ok, false);
+  assert.equal(r.grund, "kein_json");
+});
+
+test("leere und nicht-Text-Eingaben liefern definierte Gruende statt Wurf", () => {
+  assert.equal(dilReparieren("").grund, "leer");
+  assert.equal(dilReparieren("   ").grund, "leer");
+  assert.equal(dilReparieren(null).grund, "kein_text");
+  assert.equal(dilReparieren(42).grund, "kein_text");
+  assert.equal(dilReparieren({}).grund, "kein_text");
+});
+
+test("Kandidaten sind gedeckelt und verschieden (kein Endlos-Wachstum)", () => {
+  const roh = '{"a":[' + Array.from({ length: 500 }, (_, i) => `{"i":${i}}`).join(",");
+  const k = reparaturKandidaten(roh, 50);
+  assert.ok(k.length <= 50, `zu viele Kandidaten: ${k.length}`);
+  assert.equal(new Set(k).size, k.length);
+});
+
+test("sehr grosse Eingabe bleibt schnell (< 1 s)", () => {
+  const roh = '{"rows":[' + Array.from({ length: 4000 }, (_, i) => `["a${i}","b${i}"]`).join(",");
+  const t0 = Date.now();
+  const r = dilReparieren(roh);
+  const dt = Date.now() - t0;
+  assert.equal(r.ok, true);
+  assert.ok(dt < 1000, `zu langsam: ${dt} ms`);
+});
+
+test("schliesseAbgeschnitten gibt null fuer Nicht-JSON", () => {
+  assert.equal(schliesseAbgeschnitten(""), null);
+  assert.equal(schliesseAbgeschnitten("Hallo"), null);
+});

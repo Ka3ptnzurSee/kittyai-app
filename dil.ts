@@ -9,6 +9,8 @@
 // Dieses Modul implementiert v1 vollständig (Parser, CEL-Bindung, Kontrollfluss,
 // Widget-Schema-Katalog) und *erkennt* v2 (Sandbox-Ausführung folgt separat).
 
+import { dilReparieren } from "./dilrepair.ts";
+
 // ───────────────────────────── Typen ─────────────────────────────
 
 export type DilText = string;
@@ -747,13 +749,14 @@ function collectProps(node: DilObject): DilProps {
 
 export type DilBlock =
   | { kind: "md"; text: string }
-  | { kind: "dil"; json: unknown; raw: string; parseError?: string; pending?: boolean };
+  | { kind: "dil"; json: unknown; raw: string; parseError?: string; pending?: boolean; repariert?: boolean };
 
 /**
  * Antworttext in Markdown- und DIL-Blöcke zerlegen.
- * ```dil …``` (und ```dil\n…```) wird als DIL-Block erkannt; kaputtes JSON
- * bleibt als Block erhalten (parseError gesetzt), damit der Renderer einen
- * sauberen Fallback zeigen kann statt zu crashen.
+ * ```dil …``` (und ```dil\n…```) wird als DIL-Block erkannt. Abgeschnittenes JSON
+ * (Token-Limit/Streaming) und Trailing Commas werden vorher repariert (dilrepair.ts,
+ * Korpus: 68 von 72 kaputten Fences). Was nicht reparierbar ist, bleibt als Block mit
+ * parseError erhalten, damit der Renderer einen sauberen Fallback zeigt.
  */
 export function splitDilBlocks(text: string): DilBlock[] {
   const out: DilBlock[] = [];
@@ -765,14 +768,12 @@ export function splitDilBlocks(text: string): DilBlock[] {
     const before = text.slice(last, m.index);
     if (before) out.push({ kind: "md", text: before });
     const raw = m[1].trim();
-    let json: unknown = null;
-    let parseError: string | undefined;
-    try {
-      json = JSON.parse(raw);
-    } catch (e) {
-      parseError = e instanceof Error ? e.message : String(e);
-    }
-    out.push({ kind: "dil", json, raw, parseError });
+    // Reparatur statt roher Fehlermeldung: abgeschnittene Blöcke (Token-Limit/Streaming)
+    // und Trailing Commas werden geschlossen — gemessen am Korpus 68/72 reparierbar.
+    const rep = dilReparieren(raw);
+    const json: unknown = rep.ok ? rep.json : null;
+    const parseError = rep.ok ? undefined : rep.grund;
+    out.push({ kind: "dil", json, raw, parseError, repariert: rep.ok && rep.repariert });
     last = m.index + m[0].length;
   }
   const rest = text.slice(last);
@@ -785,13 +786,10 @@ export function splitDilBlocks(text: string): DilBlock[] {
       const before = rest.slice(0, open);
       if (before) out.push({ kind: "md", text: before });
       const tail = rest.slice(open).replace(/^```dil\b[^\n]*\n?/, "");
-      let json: unknown = null;
-      try {
-        json = JSON.parse(tail.trim());
-      } catch {
-        json = null; // unvollständig — normal beim Streamen
-      }
-      out.push({ kind: "dil", json, raw: tail, pending: true });
+      // Beim Streamen ist der Block fast immer abgeschnitten — Reparatur zeigt den
+      // vollständigen Teil schon an, statt bis zum Ende zu warten.
+      const repTail = dilReparieren(tail);
+      out.push({ kind: "dil", json: repTail.ok ? repTail.json : null, raw: tail, pending: true });
     } else {
       out.push({ kind: "md", text: rest });
     }
@@ -863,6 +861,51 @@ export function isSafeImageSrc(src: string): boolean {
   // new URL() normalisiert Integer/Hex/Oktal-Notation zu Dotted-Quad (WHATWG).
   if (PRIVATE_V4.some((r) => r.test(host))) return false;
   return true;
+}
+
+/**
+ * Knotenflaechen eines UML-Bildes (server/puml.js: svgHotspots) pruefen und begrenzen.
+ * Server-JSON ist nicht vertrauenswuerdig: fehlende/kaputte x/y/w/h wuerden sonst als
+ * "NaN%" im Style landen. Rueckgabe in Prozent, geklemmt auf 0..100, max 120 Flaechen.
+ */
+export type UmlFlaeche = { x: number; y: number; w: number; h: number; text: string };
+
+export function umlFlaechen(knots: unknown, max = 120): UmlFlaeche[] {
+  if (!Array.isArray(knots)) return [];
+  // Nur number/string zulassen: `Number({toString:1})` bzw. `String({toString:1})` wirft
+  // (TypeError) — fremdes Server-JSON darf den Render nicht zum Absturz bringen.
+  const zahl = (v: unknown): number | null => {
+    if (typeof v !== "number" && typeof v !== "string") return null;
+    if (typeof v === "string" && v.trim() === "") return null; // Number("") waere 0
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
+  const klemme = (v: unknown, min: number, spanne: number) => {
+    const n = zahl(v);
+    if (n == null) return null;
+    const klein = Math.max(min, Math.min(100, n));
+    return Math.max(0, Math.min(klein, 100 - spanne));
+  };
+  const out: UmlFlaeche[] = [];
+  const maxZahl = Number(max);
+  const grenze = Number.isFinite(maxZahl) ? Math.min(Math.max(1, maxZahl), 500) : 120;
+  for (const k of knots) {
+    if (out.length >= grenze) break;
+    if (!k || typeof k !== "object") continue;
+    const o = k as Record<string, unknown>;
+    // Groesse fehlt/kaputt → Default 4/3 statt Knoten lautlos zu verlieren; nur
+    // unbrauchbare Koordinaten (x/y) fuehren zum Verwerfen.
+    const w = klemme(o.w, 4, 0) ?? 4;
+    const h = klemme(o.h, 3, 0) ?? 3;
+    // x/y zusaetzlich so klemmen, dass die Flaeche im Bild bleibt (x+w <= 100).
+    const x = klemme(o.x, 0, w);
+    const y = klemme(o.y, 0, h);
+    if (x == null || y == null) continue;
+    const roh = o.text;
+    const text = typeof roh === "string" ? roh.slice(0, 400) : typeof roh === "number" || typeof roh === "boolean" ? String(roh).slice(0, 400) : "";
+    out.push({ x, y, w, h, text });
+  }
+  return out;
 }
 
 /** Eine DIL-Antwort (JSON-Wert) vollständig auflösen. */
