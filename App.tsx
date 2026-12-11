@@ -51,7 +51,7 @@ import LoginScreen from "./LoginScreen";
 import { preloadFonts } from "./fonts";
 import { perfAdd, perfEnd, perfStart, takePerfSamples, moduleStartedAt } from "./perf";
 import { ScrollPilot } from "./scrollPilot";
-import { Utf8Decoder, SseParser, argSummary, breakLongLines, breakUnbreakable, relativeTime, uid, cronLabel, presetCron, WEEKDAYS_DE, toolMeta, applyPermission, classifyError, isRetryable, deriveTitle, absoluteImageUri, setImageBaseUrl, tooTall, normalizeBlankRuns, stripDilFences, isBlankAiMessage, compactChatsForStorage, preferServerAttachments, shouldResumeLive, mergeServerTail, longestTurnText, turnTextOfLastTurn, collapseTurnBubbles, INCOMPLETE_TURN_HINT, TURN_SEGMENT_SEP, sanitizeLoadedMessages, stripErrorFlags, filterChatsBySource, chatSourceCounts, modelSections, modelSheetMaxHeight, type ModelOption, MAX_BUBBLE_PT, BUBBLE_PREVIEW_PT, COLLAPSED_HINT, shouldCollapseBubble, healTruncatedMessages, createOpenedRegistry, isRestartErrorKind, isRestartErrorText, RESTART_RELOAD_DELAYS_MS, type ChatSourceFilter, type CronPreset, type PermissionRequest } from "./lib";
+import { Utf8Decoder, SseParser, argSummary, breakLongLines, breakUnbreakable, relativeTime, uid, cronLabel, presetCron, WEEKDAYS_DE, toolMeta, applyPermission, classifyError, isRetryable, deriveTitle, absoluteImageUri, setImageBaseUrl, tooTall, normalizeBlankRuns, stripDilFences, isBlankAiMessage, compactChatsForStorage, preferServerAttachments, shouldResumeLive, mergeServerTail, longestTurnText, turnTextOfLastTurn, collapseTurnBubbles, INCOMPLETE_TURN_HINT, TURN_SEGMENT_SEP, sanitizeLoadedMessages, stripErrorFlags, filterChatsBySource, chatSourceCounts, modelSections, modelSheetMaxHeight, type ModelOption, MAX_BUBBLE_PT, BUBBLE_PREVIEW_PT, COLLAPSED_HINT, shouldCollapseBubble, healTruncatedMessages, createOpenedRegistry, isRestartErrorKind, isRestartErrorText, RESTART_RELOAD_DELAYS_MS, type ChatSourceFilter, type CronPreset, type PermissionRequest, mergeServerChats, naechsteRemoteListe, remoteCachePayload, saubererChatTitel, saubereVorschau, saubererServerKey, istBreitLayout, splitListenBreite, type SyncChatLike } from "./lib";
 import { Dil, DilBereich, DilRichText } from "./Dil";
 import { SichererBlock } from "./SichererBlock";
 import { aiFontFamily, colors, monoFontFamily, oaicolors, uiFontFamily } from "./theme";
@@ -81,6 +81,8 @@ type Chat = {
   serverKey?: string;
   /** Vorschau der letzten Nachricht vom Server (remote-Chats haben noch keinen Verlauf geladen). */
   preview?: string;
+  /** Titel wurde von Hand gesetzt — der Server-Sync überschreibt ihn nicht. */
+  titleManual?: boolean;
   /** Lokal wurde nur ein Teil des Verlaufs gespeichert (Auto-Compact). Der Rest wird
    *  beim Öffnen per /api/session/<id> nachgeladen — der Chat bleibt in der Liste. */
   bodyCompacted?: boolean;
@@ -200,6 +202,9 @@ const TURN_TOOL_LINES_KEY = "pi-turn-tool-lines-v1";
 const CHAT_FILTER_KEY = "pi-chat-filter-v1"; // zuletzt gewaehlte Chat-Ansicht (Geraet/Server/…) merken
 // Verschlüsselte Ablagen (AES-GCM, Master-Key im Keychain/Keystore via secureStore.ts).
 const CHATS_ENC_KEY = "pi-chats-v2.enc";
+// Server-Chats (andere Geräte/WhatsApp/Terminal) als reine Hüllen — verschlüsselt
+// gespeichert, damit ein Start ohne Netz nicht plötzlich weniger Chats zeigt.
+const REMOTE_CHATS_KEY = "pi-chats-remote-v1.enc";
 const FOLDERS_ENC_KEY = "pi-folders-v1.enc";
 const STREAM_TIMEOUT_MS = 65 * 60 * 1000; // 65 min – über PROMPT_TIMEOUT_MS (60 min), damit der Server-Timeout (fehlgeschlagener Turn) VOR dem Client-Abbruch als Fehler-Event ankommt
 const STREAM_STALL_MS = 45 * 1000; // Kein-Datenfluss-Watchdog: Server pingt alle 15 s → 45 s Stille = Verbindung still gestorben (iOS/Netz tötet Socket ohne EOF). Reconnect/Resume statt ewig hängen.
@@ -929,6 +934,8 @@ export default function App() {
   const [connectorForm, setConnectorForm] = useState<{ name: string; agent: string; description: string }>({ name: "", agent: "", description: "" });
   const loadedRef = useRef(false);
   const chatsRef = useRef<Chat[]>([]);
+  // Wie oft hintereinander lieferte der Server eine leere Chat-Liste?
+  const leerSyncRef = useRef(0);
   // Server-Verläufe, die es auf DIESEM Gerät noch nicht gibt (anderes iPhone/iPad,
   // WhatsApp-Bot, Terminal-Sessions). Werden nicht verschlüsselt gespeichert, sondern
   // bei jedem Sync frisch vom Server geholt — die Wahrheit liegt auf dem Server.
@@ -1629,6 +1636,7 @@ export default function App() {
   useEffect(() => {
     if (!tokenReady || !apiToken) return;
     void refreshUsage(activeChatId ?? null);
+    void hydrateRemoteChats();
     void syncServerChats();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tokenReady, apiToken]);
@@ -3319,6 +3327,12 @@ export default function App() {
   // Server-Verläufe holen (App-Chats anderer Geräte, WhatsApp, Terminal) und alles
   // herausfiltern, was auf diesem Gerät schon als lokaler Chat liegt. Der Abgleich
   // läuft über die chatId-Hashes (Parameter `ids`) und die Session-Datei als Schlüssel.
+  //
+  // Messung 09.12.2026: der Server hielt 479 Chats, lieferte mit `limit=300` aber nur
+  // 300 — iPhone und iPad konnten deshalb unterschiedliche Ausschnitte sehen. Zweiter
+  // Fehler: `known === true` warf den Server-Eintrag komplett weg, also kam der
+  // Server-Titel (chat-titles.json, Priorität manual > llm > derived) nie beim Gerät an.
+  // Beides passiert jetzt in `mergeServerChats` (rein, getestet in test/chatsync.test.ts).
   async function syncServerChats() {
     try {
       const base = serverUrl.replace(/\/+$/, "");
@@ -3327,39 +3341,138 @@ export default function App() {
         .map((c) => c.id)
         .filter((id) => id && !id.startsWith("file:"));
       // Query manuell bauen: URLSearchParams ist in Hermes unzuverlässig.
-      let qs = "limit=300"; // Server deckelt auf 300 (fair verteilt) — 1000 kostete 137 KB pro Start
-      if (ids.length) qs += `&ids=${encodeURIComponent(ids.slice(0, 300).join(","))}`;
+      // limit=1000: der Server deckelt selbst auf 1000; 479 Chats passen vollständig
+      // hinein. Nur EINE Startanfrage, danach treiben die 45-s-Syncs die Liste nach.
+      let qs = "limit=1000";
+      if (ids.length) {
+        // Nur plausible ids (Hash/Key) und maximal ~4 KB URL — sonst baut ein Gerät
+        // mit 1000 kaputten ids einen 500-KB-Query-String (gemessen: 503.012 Zeichen).
+        const brauchbar = ids.filter((id) => id.length <= 512).slice(0, 1000);
+        let verbunden = "";
+        for (const id of brauchbar) {
+          const naechster = verbunden ? `${verbunden},${id}` : id;
+          if (naechster.length > 4000) break;
+          verbunden = naechster;
+        }
+        if (verbunden) qs += `&ids=${encodeURIComponent(verbunden)}`;
+      }
       const res = await fetch(`${base}/api/chats?${qs}`, { headers: authHeaders() });
       if (!res.ok) return;
-      const data = await res.json();
-      const list: any[] = Array.isArray(data?.chats) ? data.chats : [];
-      const localIds = new Set(locals.map((c) => c.id));
-      const localKeys = new Set(locals.map((c) => c.serverKey).filter(Boolean) as string[]);
-      const next: Chat[] = [];
-      for (const c of list) {
-        if (!c || !c.id) continue;
-        if (c.known === true) continue; // liegt schon lokal auf diesem Gerät
-        if (localIds.has(c.id)) continue;
-        if (c.key && localKeys.has(c.key)) continue; // schon als lokaler Chat übernommen
-        const source: ChatSource = c.source === "whatsapp" ? "whatsapp" : c.source === "terminal" ? "terminal" : "app";
-        const updated = Number(c.updatedAt) || Date.now();
-        next.push({
-          id: String(c.id),
-          title: String(c.title || "Ohne Titel"),
-          messages: [],
-          createdAt: updated,
-          updatedAt: updated,
-          source,
-          readOnly: source !== "app",
-          remote: true,
-          serverKey: c.key ? String(c.key) : undefined,
-          preview: String(c.preview || ""),
-        });
+      // Antwort ist fremdes JSON: Groesse begrenzen, sonst kann eine kompromittierte
+      // oder fehlerhafte Instanz die App per Riesen-Body aus dem Speicher werfen.
+      // Reihenfolge: Content-Length vorab, dann Streaming-Abbruch bei >5 MB, erst
+      // zuletzt der Fallback ohne Reader (dann greift nur die Laengenpruefung).
+      const MAX_CHAT_BODY = 5 * 1024 * 1024;
+      const cl = Number(res.headers?.get?.("content-length") || 0);
+      if (cl > MAX_CHAT_BODY) return;
+      let rohText = "";
+      const body: any = (res as any).body;
+      if (body && typeof body.getReader === "function") {
+        const reader = body.getReader();
+        const dec = new TextDecoder();
+        let bytes = 0;
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            bytes += value?.byteLength || 0;
+            if (bytes > MAX_CHAT_BODY) {
+              try { await reader.cancel(); } catch { /* egal */ }
+              return;
+            }
+            rohText += dec.decode(value, { stream: true });
+          }
+          rohText += dec.decode();
+        } catch {
+          return;
+        }
+      } else {
+        rohText = await res.text();
+        if (rohText.length > MAX_CHAT_BODY) return;
       }
-      setRemoteChats(next);
+      let data: any = null;
+      try { data = JSON.parse(rohText); } catch { return; }
+      const list: any[] = Array.isArray(data?.chats) ? data.chats : [];
+      const r = mergeServerChats(locals, list);
+
+      // Server-Titel/Zeit auf lokale Chats anwenden — race-sicher über prev.
+      if (r.stats.bekannt > 0 || r.stats.titelUebernommen > 0) {
+        const neu = new Map(r.chats.map((c) => [String(c.id), c]));
+        setChats((prev) =>
+          prev.map((c) => {
+            const n = neu.get(String(c.id));
+            if (!n) return c;
+            if (n.title === c.title && n.updatedAt === c.updatedAt && n.serverKey === c.serverKey) return c;
+            return { ...c, title: n.title ?? c.title, updatedAt: n.updatedAt ?? c.updatedAt, serverKey: n.serverKey ?? c.serverKey };
+          }),
+        );
+      }
+
+      const next: Chat[] = r.remote.map((c: SyncChatLike) => ({
+        id: String(c.id),
+        title: String(c.title || "(ohne Titel)"),
+        messages: [],
+        createdAt: Number(c.updatedAt) || 0,
+        updatedAt: Number(c.updatedAt) || 0,
+        source: (c.source === "whatsapp" ? "whatsapp" : c.source === "terminal" ? "terminal" : "app") as ChatSource,
+        readOnly: !!c.readOnly,
+        remote: true,
+        serverKey: c.serverKey,
+        preview: c.preview || undefined,
+      }));
+      // Deckel gegen Speicher-DoS (Server liefert max. 1000; Bestand 479).
+      const gedeckelt = next.slice(0, 1000);
+      // Zwei Syncs in Folge leer = Server ist wirklich leer (Nutzer hat aufgeräumt),
+      // dann darf die Liste leer werden. Eine einzelne leere Antwort löscht nichts.
+      if (gedeckelt.length) leerSyncRef.current = 0;
+      else leerSyncRef.current += 1;
+      const leerBestaetigt = leerSyncRef.current >= 2;
+      setRemoteChats((alt) => naechsteRemoteListe(gedeckelt, alt, leerBestaetigt));
+      // Hüllen verschlüsselt ablegen: Grundlage für den Start ohne Netz.
+      if (gedeckelt.length && !storageBlockedRef.current.has(REMOTE_CHATS_KEY)) {
+        const { payload, anzahl } = remoteCachePayload(gedeckelt);
+        if (payload == null) {
+          warnWriteFailure(REMOTE_CHATS_KEY);
+        } else {
+          if (anzahl < gedeckelt.length) warnWriteFailure(REMOTE_CHATS_KEY); // gekürzt
+          void secureSet(REMOTE_CHATS_KEY, payload).catch(() => warnWriteFailure(REMOTE_CHATS_KEY));
+        }
+      }
       void reconcileFromServer();
     } catch {
       // offline → alte Liste behalten
+    }
+  }
+
+  // Gespeicherte Server-Hüllen beim Start einlesen, BEVOR der erste Sync antwortet.
+  async function hydrateRemoteChats() {
+    if (storageBlockedRef.current.has(REMOTE_CHATS_KEY)) return;
+    try {
+      const roh = await secureGetWithRetry(REMOTE_CHATS_KEY);
+      if (!roh) return;
+      const parsed = JSON.parse(roh);
+      if (!Array.isArray(parsed)) return;
+      setRemoteChats((alt) => {
+        if (alt.length) return alt; // frischer Sync war schneller
+        return parsed
+          .filter((c: any) => c && typeof c.id === "string" && c.id.trim().length >= 1 && c.id.trim().length <= 512)
+          .slice(0, 500)
+          .map((c: any) => ({
+            id: String(c.id).trim(),
+            title: saubererChatTitel(c.title) || "(ohne Titel)",
+            messages: [],
+            createdAt: Number(c.createdAt) || 0,
+            updatedAt: Number(c.updatedAt) || 0,
+            source: (c.source === "whatsapp" ? "whatsapp" : c.source === "terminal" ? "terminal" : "app") as ChatSource,
+            readOnly: !!c.readOnly,
+            remote: true,
+            serverKey: saubererServerKey(c.serverKey),
+            preview: saubereVorschau(c.preview) || undefined,
+          }));
+      });
+    } catch {
+      // Kaputter Blob: ignorieren statt dauerhaft sperren — der nächste Sync schreibt neu.
+      return;
     }
   }
 
@@ -6096,7 +6209,7 @@ export default function App() {
             />
             <View style={styles.modalButtons}>
               <Pressable onPress={() => setRenameChatId(null)} style={styles.modalCancel} accessibilityRole="button" accessibilityLabel="Abbrechen"><Text style={styles.modalCancelText}>Abbrechen</Text></Pressable>
-              <Pressable onPress={() => { if (renameChatId) patchChat(renameChatId, (c) => ({ ...c, title: deriveTitle(renameInput) || c.title })); setRenameChatId(null); }} style={styles.modalSave} accessibilityRole="button" accessibilityLabel="Speichern"><Text style={styles.modalSaveText}>Speichern</Text></Pressable>
+              <Pressable onPress={() => { if (renameChatId) patchChat(renameChatId, (c) => ({ ...c, titleManual: true, title: deriveTitle(renameInput) || c.title })); setRenameChatId(null); }} style={styles.modalSave} accessibilityRole="button" accessibilityLabel="Speichern"><Text style={styles.modalSaveText}>Speichern</Text></Pressable>
             </View>
           </View>
         </View>
