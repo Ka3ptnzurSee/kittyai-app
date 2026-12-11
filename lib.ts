@@ -1385,12 +1385,33 @@ export type ChatSyncErgebnis<T> = {
 };
 
 /** Titel aus Server-Daten: Steuerzeichen weg, begrenzt, Platzhalter = leer. */
+/** Steuerzeichen/Bidi/ZWSP entfernen — gemeinsame Basis fuer Titel und Vorschau. */
+const UNSICHTBAR = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff]/g;
+
+/** Schneidet, ohne ein Surrogat-Paar zu zerteilen (sonst lone surrogate im UI). */
+function schneideText(s: string, maxLen: number): string {
+  let t = s.slice(0, Math.max(0, maxLen));
+  const letztes = t.charCodeAt(t.length - 1);
+  if (letztes >= 0xd800 && letztes <= 0xdbff) t = t.slice(0, -1);
+  return t;
+}
+
 export function saubererChatTitel(roh: unknown, maxLen = 200): string {
-  const s = String(roh ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff]/g, " ");
-  const t = s.replace(/\s+/g, " ").trim().slice(0, Math.max(0, maxLen));
+  const t = schneideText(String(roh ?? "").replace(UNSICHTBAR, " ").replace(/\s+/g, " ").trim(), maxLen);
   if (!t) return "";
   if (/^\(?(ohne titel|unbenannt|untitled|new chat|neuer chat)\)?$/i.test(t)) return "";
   return t;
+}
+
+/** Vorschau der letzten Nachricht: gleiche Bereinigung, aber Platzhalter bleiben Text. */
+export function saubereVorschau(roh: unknown, maxLen = 300): string {
+  return schneideText(String(roh ?? "").replace(UNSICHTBAR, " ").replace(/\s+/g, " ").trim(), maxLen);
+}
+
+/** Session-Dateiname als serverKey: nur unkritische Zeichen, max 512. */
+export function saubererServerKey(roh: unknown): string | undefined {
+  const s = String(roh ?? "").trim();
+  return /^[A-Za-z0-9._-]{1,512}$/.test(s) ? s : undefined;
 }
 
 /** Server-Zeitstempel: ms oder Sekunden, alles andere = 0 (nie Date.now() erfinden). */
@@ -1400,8 +1421,11 @@ export function serverZeit(wert: unknown): number {
   // Sekunden (10 Stellen, 1e9 s = 2001 bis 1e12 s = Jahr 33658) auf ms heben.
   // Alles andere bleibt wie geliefert — kleine Werte sind keine Sekunden, sondern
   // Millisekunden (Tests, Fixtures) und werden NICHT mit 1000 multipliziert.
-  if (n >= 1e9 && n < 1e12) return Math.round(n * 1000);
-  return Math.round(n);
+  const ms = n >= 1e9 && n < 1e12 ? Math.round(n * 1000) : Math.round(n);
+  // Obergrenze: ein manipulierter Zeitstempel darf einen Chat nicht dauerhaft
+  // oben anpinnen (Reihenfolge-Angriff). Mehr als 1 Tag Zukunft = unbrauchbar.
+  if (ms > Date.now() + 86400_000) return 0;
+  return ms;
 }
 
 /**
@@ -1452,7 +1476,7 @@ export function mergeServerChats<T extends SyncChatLike>(
 
     const titel = saubererChatTitel(roh.title);
     const zeit = serverZeit(roh.updatedAt);
-    const key = roh.key ? String(roh.key) : undefined;
+    const key = saubererServerKey(roh.key);
     const lokalTreffer = perId.get(id) || (key ? perKey.get(key) : undefined);
 
     if (roh.known === true && lokalTreffer) {
@@ -1474,7 +1498,7 @@ export function mergeServerChats<T extends SyncChatLike>(
       updatedAt: zeit || 0,
       remote: true,
       serverKey: key,
-      preview: String(roh.preview ?? "").slice(0, 300),
+      preview: saubereVorschau(roh.preview),
       source: roh.source === "whatsapp" ? "whatsapp" : roh.source === "terminal" ? "terminal" : "app",
       readOnly: roh.source === "whatsapp" || roh.source === "terminal",
     });

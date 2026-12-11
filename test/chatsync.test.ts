@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { mergeServerChats, saubererChatTitel, serverZeit } from "../lib.ts";
+import { mergeServerChats, saubererChatTitel, saubereVorschau, saubererServerKey, serverZeit } from "../lib.ts";
 
 type Local = {
   id: string;
@@ -98,4 +98,64 @@ test("S1: lokale Liste bleibt unveraendert (keine Mutation der Eingabe)", () => 
   const kopie = JSON.parse(JSON.stringify(lokal));
   mergeServerChats(lokal, [{ id: "abc", known: true, title: "neu" }]);
   assert.deepEqual(lokal, kopie);
+});
+
+test("S1: bekannter Chat mit GLEICHEM Titel bekommt trotzdem die neue Server-Zeit", () => {
+  // Genau dieser Fall war der HIGH-Fund: der App-Guard hing an titelUebernommen,
+  // also kam die Server-Zeit nie an und beide Geraete sortierten verschieden.
+  const lokal: Local[] = [{ id: "abc", title: "Gleich", updatedAt: 1000 }];
+  const r = mergeServerChats(lokal, [{ id: "abc", known: true, title: "Gleich", updatedAt: 9000 }]);
+  assert.equal(r.chats[0].updatedAt, 9000);
+  assert.equal(r.stats.bekannt, 1);
+  assert.equal(r.stats.titelUebernommen, 0);
+});
+
+test("S1: titelAufLokal:false laesst lokale Titel in Ruhe, Zeit kommt weiter an", () => {
+  const lokal: Local[] = [{ id: "abc", title: "Lokal", updatedAt: 1 }];
+  const r = mergeServerChats(lokal, [{ id: "abc", known: true, title: "Server", updatedAt: 5000 }], { titelAufLokal: false });
+  assert.equal(r.chats[0].title, "Lokal");
+  assert.equal(r.chats[0].updatedAt, 5000);
+});
+
+test("S1: Treffer nur ueber serverKey (ohne gleiche id) wird erkannt", () => {
+  const lokal: Local[] = [{ id: "lokale-id", title: "Lokal", serverKey: "hash.jsonl" }];
+  const r = mergeServerChats(lokal, [{ id: "andere-id", key: "hash.jsonl", known: false }]);
+  assert.equal(r.remote.length, 0);
+  assert.equal(r.chats.length, 1);
+});
+
+test("S1: whatsapp/terminal werden readOnly und behalten ihre Quelle", () => {
+  const r = mergeServerChats<Local>([], [
+    { id: "w1", source: "whatsapp" },
+    { id: "t1", source: "terminal" },
+    { id: "a1", source: "app" },
+  ]);
+  const byId = new Map(r.remote.map((c) => [c.id, c]));
+  assert.equal(byId.get("w1")!.source, "whatsapp");
+  assert.equal(byId.get("w1")!.readOnly, true);
+  assert.equal(byId.get("t1")!.readOnly, true);
+  assert.equal(byId.get("a1")!.readOnly, false);
+});
+
+test("S1: Vorschau wird bereinigt (Bidi/Steuerzeichen weg, gekuerzt)", () => {
+  assert.equal(saubereVorschau("Hallo\u202E Welt\u0007"), "Hallo Welt");
+  assert.equal(saubereVorschau("x".repeat(500)).length, 300);
+  const r = mergeServerChats<Local>([], [{ id: "p1", preview: "a\u200bb" }]);
+  assert.equal(r.remote[0].preview, "a b");
+});
+
+test("S1: serverKey nur aus unkritischen Zeichen, sonst verworfen", () => {
+  assert.equal(saubererServerKey("abc123.jsonl"), "abc123.jsonl");
+  assert.equal(saubererServerKey("../../etc/passwd"), undefined);
+  assert.equal(saubererServerKey("a b"), undefined);
+  assert.equal(saubererServerKey(""), undefined);
+  assert.equal(saubererServerKey("x".repeat(600)), undefined);
+  const r = mergeServerChats<Local>([], [{ id: "k1", key: "/etc/passwd" }]);
+  assert.equal(r.remote[0].serverKey, undefined);
+});
+
+test("S1: Zeitstempel aus der Zukunft wird verworfen (kein Anpinnen oben)", () => {
+  assert.equal(serverZeit(Date.now() + 400 * 86400_000), 0);
+  const r = mergeServerChats<Local>([], [{ id: "z1", updatedAt: Date.now() + 400 * 86400_000 }]);
+  assert.equal(r.remote[0].updatedAt, 0);
 });
