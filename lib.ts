@@ -1342,6 +1342,149 @@ export function splitListenBreite(breite: number): number {
 }
 
 // ---------------------------------------------------------------------------
+// Chat-Sync: der Server ist die Wahrheit, das Gerät nur der Cache
+// ---------------------------------------------------------------------------
+// Vorher (gemessen 09.12.2026, /api/chats?limit=300 gegen 479 Chats):
+//   * Der Server deckelt bei 300 Eintraegen; iPhone und iPad konnten deshalb
+//     unterschiedliche Ausschnitte sehen.
+//   * Server-Titel (data/chat-titles.json, Prioritaet manual > llm > derived)
+//     wurden fuer lokale Chats verworfen (`known === true` -> `continue`), also
+//     stand auf zwei Geraeten derselbe Chat mit verschiedenen Titeln.
+//   * Die Server-Liste lag nur im State (`remoteChats`), nicht auf der Platte:
+//     nach einem Neustart ohne Netz fehlten alle Chats des anderen Geraets.
+// Diese Funktionen sind rein (kein React, kein fetch) und damit testbar.
+export type ServerChat = {
+  id?: string | null;
+  key?: string | null;
+  source?: string | null;
+  title?: string | null;
+  preview?: string | null;
+  updatedAt?: number | string | null;
+  known?: boolean | null;
+  active?: boolean | null;
+};
+
+export type SyncChatLike = {
+  id: string;
+  title?: string;
+  updatedAt?: number;
+  remote?: boolean;
+  serverKey?: string;
+  source?: string;
+  readOnly?: boolean;
+  /** Vorschau der letzten Nachricht (Server-Liste) — die Huelle hat keinen Verlauf. */
+  preview?: string;
+  /** Lokal bewusst gesetzter Titel — wird vom Server nicht ueberschrieben. */
+  titleManual?: boolean;
+};
+
+export type ChatSyncErgebnis<T> = {
+  chats: T[];
+  remote: SyncChatLike[];
+  stats: { bekannt: number; titelUebernommen: number; neu: number; unbrauchbar: number; doppelt: number };
+};
+
+/** Titel aus Server-Daten: Steuerzeichen weg, begrenzt, Platzhalter = leer. */
+export function saubererChatTitel(roh: unknown, maxLen = 200): string {
+  const s = String(roh ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff]/g, " ");
+  const t = s.replace(/\s+/g, " ").trim().slice(0, Math.max(0, maxLen));
+  if (!t) return "";
+  if (/^\(?(ohne titel|unbenannt|untitled|new chat|neuer chat)\)?$/i.test(t)) return "";
+  return t;
+}
+
+/** Server-Zeitstempel: ms oder Sekunden, alles andere = 0 (nie Date.now() erfinden). */
+export function serverZeit(wert: unknown): number {
+  const n = typeof wert === "number" ? wert : Number(wert);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  // Sekunden (10 Stellen, 1e9 s = 2001 bis 1e12 s = Jahr 33658) auf ms heben.
+  // Alles andere bleibt wie geliefert — kleine Werte sind keine Sekunden, sondern
+  // Millisekunden (Tests, Fixtures) und werden NICHT mit 1000 multipliziert.
+  if (n >= 1e9 && n < 1e12) return Math.round(n * 1000);
+  return Math.round(n);
+}
+
+/**
+ * Fuehrt lokale Chats und die Server-Liste zusammen.
+ *
+ * Regeln (bewusst einfach, damit beide Geraete dasselbe Ergebnis bekommen):
+ *  1. Server-Eintrag mit `known === true` gehoert zu einem lokalen Chat:
+ *     Titel und Zeit werden uebernommen (Server gewinnt), ausser der Titel ist
+ *     lokal manuell gesetzt. Der Chat bleibt lokal, wird nicht als `remote` gefuehrt.
+ *  2. Alle anderen Server-Eintraege werden `remote` (nur Huelle, Verlauf kommt
+ *     beim Oeffnen ueber /api/session/<id>).
+ *  3. Doppelte Server-Eintraege (gleiche id) zaehlen einmal; unbrauchbare
+ *     Eintraege (keine id, id > 512 Zeichen) werden verworfen und gezaehlt.
+ *  4. Die Reihenfolge richtet sich nach `updatedAt` (neueste zuerst) — auf jedem
+ *     Geraet gleich, weil beide dieselbe Server-Zeit bekommen.
+ */
+export function mergeServerChats<T extends SyncChatLike>(
+  lokal: readonly T[],
+  serverListe: readonly ServerChat[],
+  opts: { titelAufLokal?: boolean } = {},
+): ChatSyncErgebnis<T> {
+  const titelAufLokal = opts.titelAufLokal !== false;
+  const stats = { bekannt: 0, titelUebernommen: 0, neu: 0, unbrauchbar: 0, doppelt: 0 };
+  const lokaleListe = Array.isArray(lokal) ? lokal : [];
+  const chats: T[] = lokaleListe.map((c) => ({ ...c }));
+
+  const perId = new Map<string, T>();
+  const perKey = new Map<string, T>();
+  for (const c of chats) {
+    if (c && c.id) perId.set(String(c.id), c);
+    if (c && c.serverKey) perKey.set(String(c.serverKey), c);
+  }
+
+  const remote: SyncChatLike[] = [];
+  const gesehen = new Set<string>();
+
+  for (const roh of Array.isArray(serverListe) ? serverListe : []) {
+    const id = roh && roh.id != null ? String(roh.id).trim() : "";
+    if (!id || id.length > 512) {
+      stats.unbrauchbar++;
+      continue;
+    }
+    if (gesehen.has(id)) {
+      stats.doppelt++;
+      continue;
+    }
+    gesehen.add(id);
+
+    const titel = saubererChatTitel(roh.title);
+    const zeit = serverZeit(roh.updatedAt);
+    const key = roh.key ? String(roh.key) : undefined;
+    const lokalTreffer = perId.get(id) || (key ? perKey.get(key) : undefined);
+
+    if (roh.known === true && lokalTreffer) {
+      stats.bekannt++;
+      if (titelAufLokal && titel && !lokalTreffer.titleManual && lokalTreffer.title !== titel) {
+        lokalTreffer.title = titel;
+        stats.titelUebernommen++;
+      }
+      if (zeit > (lokalTreffer.updatedAt || 0)) lokalTreffer.updatedAt = zeit;
+      if (key && lokalTreffer.serverKey !== key) lokalTreffer.serverKey = key;
+      continue;
+    }
+    if (lokalTreffer) continue; // lokal schon vorhanden (kein zweiter Eintrag)
+
+    stats.neu++;
+    remote.push({
+      id,
+      title: titel || "(ohne Titel)",
+      updatedAt: zeit || 0,
+      remote: true,
+      serverKey: key,
+      preview: String(roh.preview ?? "").slice(0, 300),
+      source: roh.source === "whatsapp" ? "whatsapp" : roh.source === "terminal" ? "terminal" : "app",
+      readOnly: roh.source === "whatsapp" || roh.source === "terminal",
+    });
+  }
+
+  remote.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  return { chats, remote, stats };
+}
+
+// ---------------------------------------------------------------------------
 // Server-Neustart: wann muss die App die Teilantwort nachladen?
 // ---------------------------------------------------------------------------
 // Ein Turn, der wegen eines Server-Neustarts stirbt, ist kein Endzustand: der Server
