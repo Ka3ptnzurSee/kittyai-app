@@ -13,7 +13,7 @@ import {
   View,
 } from "react-native";
 import type { ResolvedNode } from "./dil";
-import { splitDilBlocks, resolveDilRoot, isSafeImageSrc, sliderWert, cellWert, dilNeuSeeden, dilInhaltHash } from "./dil";
+import { splitDilBlocks, resolveDilRoot, isSafeImageSrc, sliderWert, cellWert, dilNeuSeeden, dilInhaltHash, umlFlaechen } from "./dil";
 import { absoluteImageUri, getImageBaseUrl } from "./lib";
 import { BildMitVollbild } from "./BildAnsicht";
 import { Markdown } from "./Markdown";
@@ -458,6 +458,11 @@ type StatKachel = { label: string; value: string; delta: number | null; hint: st
  * Die Knotenflaechen kommen vom Server (server/puml.js: svgHotspots) in
  * Prozentkoordinaten — dadurch passen sie bei jeder Anzeigebreite.
  */
+/** Alpha-Suffix nur bei 6-stelligem Hex (#rrggbb) — sonst bliebe z. B. #abc55 ungueltig. */
+function mitAlpha(farbe: string, alpha: string): string {
+  return /^#[0-9a-f]{6}$/i.test(farbe) ? farbe + alpha : farbe;
+}
+
 function UmlBildWidget({ props, knots }: { props: Props; knots: unknown[] }) {
   const roh = str(getProp(props, "src"), str(getProp(props, "url"), ""));
   const b = Math.max(1, num(getProp(props, "width"), 1));
@@ -468,11 +473,26 @@ function UmlBildWidget({ props, knots }: { props: Props; knots: unknown[] }) {
   const schritte = (Array.isArray(getProp(props, "steps")) ? (getProp(props, "steps") as unknown[]) : []).map((t) => String(t)).slice(0, 40);
   const src = /^\/generated\//i.test(roh) ? absoluteImageUri(roh, getImageBaseUrl()) || "" : roh;
   if (!src || !isSafeImageSrc(src)) return null;
-  const flaechen = knots
-    .map((k) => (k && typeof k === "object" ? (k as Record<string, unknown>) : null))
-    .filter((k): k is Record<string, unknown> => !!k && Number.isFinite(Number(k.x)) && Number.isFinite(Number(k.y)))
-    .slice(0, 120);
+  const flaechen = umlFlaechen(knots, 120);
   const text = gewaehlt != null ? str(flaechen[gewaehlt]?.text, "") : "";
+  // Schrittnummer nur, wenn der Server echte Schritte mitschickt — sonst waere die
+  // Nummer der Hotspot-Index (Knoten ≠ Schritt).
+  const marke = schritte.length ? `SCHRITT ${gewaehlt != null ? gewaehlt + 1 : ""}` : `KNOTEN ${gewaehlt != null ? gewaehlt + 1 : ""}`;
+  // Eine Instanz je Anzeigeort (Chat + Vollbild): zwei Baeume mit demselben Element
+  // wuerden den Text doppelt in den Accessibility-Baum haengen.
+  const karte = (unten: number) => (gewaehlt != null && !!text ? (
+    // Karte liegt UEBER dem Bild (unten eingeblendet): sonst steht sie unter einem
+    // 588-px-Bild und der Nutzer sieht nach dem Antippen gar nichts.
+    <View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={{ position: "absolute", left: 6, right: 6, bottom: unten, borderRadius: 10, paddingVertical: 6, paddingHorizontal: 10, backgroundColor: "rgba(10,12,16,0.88)", borderWidth: 1, borderColor: colors.accent }}
+    >
+      <Text style={{ fontSize: 10, color: colors.accent, fontWeight: "700" }}>{marke}</Text>
+      <Text style={{ fontSize: 12, color: "#fff" }}>{text}</Text>
+    </View>
+  ) : null);
   const bild = (zoombar: boolean) => (
     <View style={{ width: "100%", aspectRatio: seiten, position: "relative" }}>
       <Image source={{ uri: src }} resizeMode="contain" style={{ width: "100%", height: "100%" }} accessibilityLabel={str(getProp(props, "alt"), "Diagramm")} />
@@ -484,14 +504,14 @@ function UmlBildWidget({ props, knots }: { props: Props; knots: unknown[] }) {
           onPress={() => setGewaehlt(i === gewaehlt ? null : i)}
           style={{
             position: "absolute",
-            left: `${Math.max(0, Math.min(100, Number(k.x)))}%`,
-            top: `${Math.max(0, Math.min(100, Number(k.y)))}%`,
-            width: `${Math.max(4, Math.min(100, Number(k.w)))}%`,
-            height: `${Math.max(3, Math.min(100, Number(k.h)))}%`,
+            left: `${k.x}%`,
+            top: `${k.y}%`,
+            width: `${k.w}%`,
+            height: `${k.h}%`,
             borderRadius: 6,
-            borderWidth: i === gewaehlt ? 2 : 0,
+            borderWidth: i === gewaehlt ? 3 : 0,
             borderColor: colors.accent,
-            backgroundColor: i === gewaehlt ? colors.accent + "22" : "transparent",
+            backgroundColor: i === gewaehlt ? mitAlpha(colors.accent, "55") : "transparent",
           }}
         />
       ))}
@@ -499,15 +519,16 @@ function UmlBildWidget({ props, knots }: { props: Props; knots: unknown[] }) {
   );
   return (
     <View style={{ gap: 8 }}>
-      <Pressable onPress={() => setOffen(true)} accessibilityRole="imagebutton" accessibilityLabel="Diagramm vergrößern">
-        {bild(false)}
-      </Pressable>
-      {!!text && (
-        <View style={[styles.statKachel, { gap: 4 }]}>
-          <Text style={{ fontSize: 11, color: colors.muted }}>Schritt {gewaehlt != null ? gewaehlt + 1 : ""}</Text>
-          <Text style={{ fontSize: 13, color: colors.text }} selectable>{text}</Text>
-        </View>
-      )}
+      <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
+        <Text style={{ fontSize: 10, fontWeight: "700", color: colors.accent }}>UML · INTERAKTIV</Text>
+        <Text style={{ fontSize: 10, color: colors.muted }}>{schritte.length ? "Knoten antippen → Schritt" : "Knoten antippen"}</Text>
+      </View>
+      <View>
+        <Pressable onPress={() => setOffen(true)} accessibilityRole="imagebutton" accessibilityLabel="Diagramm vergrößern">
+          {bild(false)}
+        </Pressable>
+        {karte(6)}
+      </View>
       <View style={{ flexDirection: "row", gap: 10, alignItems: "center" }}>
         <Pressable onPress={() => setOffen(true)} style={{ paddingVertical: 4, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: colors.border }}>
           <Text style={{ fontSize: 11, color: colors.muted }}>Vergrößern</Text>
@@ -526,6 +547,7 @@ function UmlBildWidget({ props, knots }: { props: Props; knots: unknown[] }) {
           >
             {bild(true)}
           </ScrollView>
+          {karte(60)}
           <Pressable onPress={() => setOffen(false)} style={{ padding: 14, alignItems: "center" }} accessibilityRole="button" accessibilityLabel="Schließen">
             <Text style={{ color: "#fff", fontSize: 13 }}>Zum Schließen tippen · zoomen mit zwei Fingern</Text>
           </Pressable>
@@ -1527,9 +1549,12 @@ export function DilRichText({ text, onAction }: { text: string; onAction?: (text
         }
         if (b.pending) {
           // Antwort streamt noch: geparster Teil schon rendern, sonst stiller Platzhalter
-          // (kein „Interaktive Ansicht fehlerhaft"-Blitz bei halbem JSON).
+          // (kein „Interaktive Ansicht fehlerhaft"-Blitz bei halbem JSON). Ausnahme:
+          // ein endgültiger Grund (zu groß/zu tief) zeigt sofort die Fehlerkarte —
+          // denselben Block zählt der Server ebenfalls als kaputt.
           if (b.json != null) return <Dil key={i} json={b.json} onAction={onAction} />;
-          return <Text key={i} style={styles.fallbackText}>…</Text>;
+          if (b.parseError) return <DilFehlerKarte key={i} roh={b.raw} grund={b.parseError} />;
+          return <Text key={i} style={styles.pending}>…</Text>;
         }
         if (b.parseError || b.json == null) {
           return <DilFehlerKarte key={i} roh={b.raw} grund={b.parseError} />;
@@ -1573,6 +1598,7 @@ export function DilFehlerKarte({ roh, grund }: { roh: string; grund?: string }) 
 const styles = StyleSheet.create({
   root: { gap: 8 },
   text: { color: colors.text, fontSize: 17, lineHeight: 26, fontFamily: aiFontFamily },
+  pending: { color: colors.muted, fontSize: 15 },
   fallbackGrund: { color: colors.muted, fontSize: 13, marginTop: 2, marginBottom: 4 },
   fallbackToggle: { color: colors.accent, fontSize: 13, marginTop: 6, fontWeight: "600" },
   button: { alignSelf: "flex-start", paddingHorizontal: 16, paddingVertical: 10 },

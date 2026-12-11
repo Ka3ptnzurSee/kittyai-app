@@ -789,7 +789,17 @@ export function splitDilBlocks(text: string): DilBlock[] {
       // Beim Streamen ist der Block fast immer abgeschnitten — Reparatur zeigt den
       // vollständigen Teil schon an, statt bis zum Ende zu warten.
       const repTail = dilReparieren(tail);
-      out.push({ kind: "dil", json: repTail.ok ? repTail.json : null, raw: tail, pending: true });
+      // Endgültige Gründe (zu groß / zu tief) sind kein Streaming-Zustand: dort muss
+      // sofort die Fehlerkarte kommen, statt bis zum Turn-Ende „…" zu zeigen — der
+      // Server zählt denselben Block ebenfalls als kaputt (Parität).
+      const endgueltig = repTail.ok ? undefined : repTail.grund === "zu_gross" || repTail.grund === "zu_tief" ? repTail.grund : undefined;
+      out.push({
+        kind: "dil",
+        json: repTail.ok ? repTail.json : null,
+        raw: tail,
+        pending: true,
+        parseError: endgueltig,
+      });
     } else {
       out.push({ kind: "md", text: rest });
     }

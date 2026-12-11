@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dilReparieren, ohneTrailingCommas, reparaturKandidaten, schliesseAbgeschnitten } from "../dilrepair.ts";
+import { splitDilBlocks } from "../dil.ts";
 
 const korpus = JSON.parse(
   readFileSync(new URL("./fixtures-dil-korpus.json", import.meta.url), "utf8"),
@@ -154,4 +156,47 @@ test("Klammern im String und Emoji ueberleben die Reparatur", () => {
   const r2 = dilReparieren('{"text":"🎿 Ski alpin \u00e4"');
   assert.equal(r2.ok, true);
   assert.deepEqual((r2 as { json: unknown }).json, { text: "🎿 Ski alpin ä" });
+});
+
+test("offener Fence: endgueltiger Grund zeigt sofort Fehler, sonst stiller Platzhalter", () => {
+  // Streaming-Ende (Token-Limit) ist kein Fehler → pending, kein parseError.
+  const b1 = splitDilBlocks('```dil\n{"type":"Chart","data":[1,2')[0];
+  assert.equal(b1.kind, "dil");
+  assert.equal((b1 as { pending?: boolean }).pending, true);
+  assert.equal((b1 as { parseError?: string }).parseError, undefined);
+
+  // Zu gross ist endgueltig → parseError, damit die App nicht ewig „…" zeigt
+  // (der Server zaehlt denselben Block als kaputt).
+  const b2 = splitDilBlocks('```dil\n{"type":"Col","children":' + "[".repeat(300000))[0];
+  assert.equal(b2.kind, "dil");
+  assert.equal((b2 as { parseError?: string }).parseError, "zu_gross");
+});
+
+test("Paritaet App <-> Server: gleiche Entscheidung auf Korpus und Grenzfaellen", () => {
+  const srv = createRequire(import.meta.url)("../../server/dil-validate.cjs") as {
+    dilReparieren: (r: unknown) => { ok: boolean; repariert: boolean; grund?: string };
+  };
+  const faelle = [
+    ...korpus.gut,
+    ...korpus.kaputt.map((k: { roh: string }) => k.roh),
+    '{"n": 12',
+    "{",
+    "[",
+    '{"text":"a]b"',
+    '{"text":"🎿"',
+    "[".repeat(300) + "]".repeat(300),
+    "[".repeat(5000) + "]".repeat(5000),
+    '{"type":"Col","children":' + "[".repeat(300000),
+    '{"type":"Text","props":{"text":"hi"},}',
+  ];
+  let diff = 0;
+  for (const f of faelle) {
+    const a = dilReparieren(f);
+    const b = srv.dilReparieren(f);
+    if (a.ok !== b.ok || a.repariert !== b.repariert || (a.grund || "") !== (b.grund || "")) {
+      diff += 1;
+      if (diff <= 3) console.error("DIFF", JSON.stringify(String(f).slice(0, 40)), a.ok, a.grund, b.ok, b.grund);
+    }
+  }
+  assert.equal(diff, 0, `${diff} Abweichungen zwischen App und Server`);
 });
