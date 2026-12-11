@@ -1,0 +1,68 @@
+[
+ {
+  "name": "iphone-390",
+  "docUeberlauf": 0,
+  "scroller": [
+   {
+    "h": 622,
+    "w": 390,
+    "x": 0
+   }
+  ],
+  "chatKinder": [
+   57,
+   40,
+   622,
+   125
+  ],
+  "nachrichtDa": true,
+  "tabelleDa": false,
+  "errs": []
+ },
+ {
+  "name": "ipad-hoch-1024",
+  "docUeberlauf": 0,
+  "scroller": [
+   {
+    "h": 1143,
+    "w": 347,
+    "x": 0
+   },
+   {
+    "h": 1144,
+    "w": 676,
+    "x": 348
+   }
+  ],
+  "chatKinder": [
+   1144,
+   125
+  ],
+  "nachrichtDa": true,
+  "tabelleDa": false,
+  "errs": []
+ },
+ {
+  "name": "ipad-quer-1366",
+  "docUeberlauf": 0,
+  "scroller": [
+   {
+    "h": 801,
+    "w": 379,
+    "x": 0
+   },
+   {
+    "h": 802,
+    "w": 986,
+    "x": 380
+   }
+  ],
+  "chatKinder": [
+   802,
+   125
+  ],
+  "nachrichtDa": true,
+  "tabelleDa": false,
+  "errs": []
+ }
+]

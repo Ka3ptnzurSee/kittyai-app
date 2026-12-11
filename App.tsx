@@ -5515,9 +5515,17 @@ export default function App() {
               }}
               data={listData}
               inverted
+              // Web: refreshControl NICHT setzen — react-native-web rendert den RefreshControl
+              // als Inhalt des ScrollView und die FlatList bleibt dann leer (gemessen 11.12.2026:
+              // ohne Prop h=1144 mit Nachrichten, mit Prop h=0 ohne Kinder). Nativ unverändert.
+              refreshControl={
+                Platform.OS === "web" ? undefined : (
+                  <PullToRefresh refreshing={refreshingChat} onRefresh={() => { void refreshActiveChat(); }} />
+                )
+              }
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode="interactive"
-              refreshControl={<PullToRefresh refreshing={refreshingChat} onRefresh={() => { void refreshActiveChat(); }} />}
+
               keyExtractor={(m) => m.id}
               ListFooterComponent={
                 hiddenMessages > 0 ? (
