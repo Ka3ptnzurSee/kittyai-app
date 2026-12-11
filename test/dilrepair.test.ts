@@ -106,3 +106,52 @@ test("schliesseAbgeschnitten gibt null fuer Nicht-JSON", () => {
   assert.equal(schliesseAbgeschnitten(""), null);
   assert.equal(schliesseAbgeschnitten("Hallo"), null);
 });
+
+// ───── Review-Runde 1 (11.12.2026): Grenzfaelle aus dem Code-/Security-Review ─────
+
+test("abgeschnittene Zahl wird verworfen, nicht erfunden", () => {
+  // Aus `{"n": 1234` kann `{"n": 12` geworden sein — ein geratener Wert waere schlimmer
+  // als eine Fehlerkarte.
+  const r = dilReparieren('{"n": 12');
+  assert.equal(r.ok, false);
+  assert.equal(r.grund, "nicht_reparabel");
+});
+
+test("einzelne Klammer wird keine leere Ansicht", () => {
+  for (const roh of ["{", "[", "{ ", "[]"]) {
+    const r = dilReparieren(roh);
+    if (roh === "[]") {
+      assert.equal(r.ok, true, "echtes leeres Array bleibt gueltig");
+    } else {
+      assert.equal(r.ok, false, `aus ${JSON.stringify(roh)} darf kein Widget werden`);
+    }
+  }
+});
+
+test("zu tiefe Werte werden abgelehnt (JSON.stringify wuerde werfen)", () => {
+  const tief = "[".repeat(5000) + "]".repeat(5000);
+  const r = dilReparieren(tief);
+  assert.equal(r.ok, false);
+  assert.equal(r.grund, "zu_tief");
+  // Gegenprobe: ungebremst wirft stringify.
+  assert.throws(() => JSON.stringify(JSON.parse(tief)));
+});
+
+test("zu grosse Bloecke werden abgelehnt statt den Event-Loop zu blockieren", () => {
+  const gross = '{"type":"Col","children":' + "[".repeat(300000);
+  const t0 = Date.now();
+  const r = dilReparieren(gross);
+  assert.equal(r.ok, false);
+  assert.equal(r.grund, "zu_gross");
+  assert.ok(Date.now() - t0 < 200, "zu_gross muss sofort kommen");
+});
+
+test("Klammern im String und Emoji ueberleben die Reparatur", () => {
+  const r1 = dilReparieren('{"text":"Klammer ] und } im Text"');
+  assert.equal(r1.ok, true);
+  assert.deepEqual((r1 as { json: unknown }).json, { text: "Klammer ] und } im Text" });
+
+  const r2 = dilReparieren('{"text":"🎿 Ski alpin \u00e4"');
+  assert.equal(r2.ok, true);
+  assert.deepEqual((r2 as { json: unknown }).json, { text: "🎿 Ski alpin ä" });
+});

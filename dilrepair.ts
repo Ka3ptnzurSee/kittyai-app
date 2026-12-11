@@ -115,6 +115,9 @@ function haengendenRestWeg(roh: string): string {
   const letztesKomma = kommaAufEbene[offen.length];
   const fragment = (letztesKomma !== undefined && letztesKomma > letzte.pos ? roh.slice(letztesKomma + 1) : seit).trim();
   const alsWert = (t: string): boolean => {
+    // Bare Zahl am Blockende ist nicht entscheidbar: aus `{"n": 12` kann `1234`
+    // geworden sein. Lieber den Eintrag verwerfen als einen falschen Wert erfinden.
+    if (/^-?\d/.test(t)) return false;
     try {
       JSON.parse(t);
       return true;
@@ -192,7 +195,10 @@ export function reparaturKandidaten(roh: string, max = 40): string[] {
     if (ch === '"') inString = true;
     else if (ch === "," || ch === "{" || ch === "[") schnitte.push(i + 1);
   }
-  for (let i = schnitte.length - 1; i >= 0 && aus.length < max; i--) {
+  // Nur die letzten Schnitte pruefen: der Abbruch sitzt am Ende, und 40 Kandidaten
+  // ueber 10.000 Schnittpunkte waeren O(n^2).
+  const ende = Math.max(0, schnitte.length - 400);
+  for (let i = schnitte.length - 1; i >= ende && aus.length < max; i--) {
     const prefix = text.slice(0, schnitte[i]);
     const k = schliesseAbgeschnitten(prefix);
     if (k && !aus.includes(k)) aus.push(k);
@@ -206,17 +212,49 @@ export function reparaturKandidaten(roh: string, max = 40): string[] {
  * Regel: hat der Rohtext Anführungszeichen (also echte Schlüssel), muss das Ergebnis
  * mindestens einen Schlüssel haben.
  */
-function istLeeresArtefakt(json: unknown, roh: string): boolean {
+function istLeeresArtefakt(json: unknown): boolean {
   const leer = Array.isArray(json)
     ? json.length === 0
     : json && typeof json === "object"
       ? Object.keys(json as object).length === 0
       : false;
-  if (!leer) return false;
-  // Nur wenn im Rohtext mehr als Klammern/Kommas stand, ist es ein Artefakt
-  // (aus `{kaputt}` darf kein leeres `{}`-Widget werden).
-  return roh.replace(/[\s{}\[\],:]/g, "").length > 0;
+  // Jedes leere Ergebnis aus einer Reparatur ist ein Artefakt: aus `{kaputt}` oder
+  // einem einzelnen `{` darf kein leeres `{}`-Widget werden (dann Fehlerkarte).
+  return leer;
 }
+
+/**
+ * Tiefe eines JSON-Werts, iterativ (kein Stack-Overflow beim Messen).
+ * `JSON.stringify` wirft ab ~3000 Ebenen ("Maximum call stack size exceeded") — ein
+ * so tiefer Wert würde den Turn ohne Antwort abbrechen lassen, deshalb prüfen wir
+ * VOR dem Weitergeben.
+ */
+function jsonTiefe(wert: unknown, grenze = 100): number {
+  let max = 0;
+  const stapel: Array<{ v: unknown; d: number }> = [{ v: wert, d: 1 }];
+  while (stapel.length) {
+    const { v, d } = stapel.pop() as { v: unknown; d: number };
+    if (d > max) max = d;
+    if (max > grenze) return max;
+    if (Array.isArray(v)) {
+      for (const k of v) if (k && typeof k === "object") stapel.push({ v: k, d: d + 1 });
+    } else if (v && typeof v === "object") {
+      for (const k of Object.values(v as Record<string, unknown>)) {
+        if (k && typeof k === "object") stapel.push({ v: k, d: d + 1 });
+      }
+    }
+  }
+  return max;
+}
+
+/** Ab dieser Rohgröße gibt es keine Kandidatensuche mehr (Kosten O(n) je Kandidat). */
+const KANDIDATEN_MAX_BYTES = 8192;
+/**
+ * Ab dieser Rohgröße wird gar nicht mehr repariert: die Scans sind O(n), bei 400 KB
+ * gemessen 1.770 ms — das blockiert den Event-Loop. Solche Blöcke sind nie echte
+ * Widgets; sie gehen als Fehlerkarte/Text raus statt den Turn zu blockieren.
+ */
+const REPARATUR_MAX_BYTES = 262144;
 
 /** Hauptfunktion: parst, repariert wenn nötig, urteilt ehrlich. */
 export function dilReparieren(roh: unknown): Reparatur {
@@ -225,19 +263,26 @@ export function dilReparieren(roh: unknown): Reparatur {
   if (!text) return { ok: false, json: null, repariert: false, grund: "leer" };
 
   try {
-    return { ok: true, json: JSON.parse(text), repariert: false };
+    const j = JSON.parse(text);
+    if (jsonTiefe(j) > 100) return { ok: false, json: null, repariert: false, grund: "zu_tief" };
+    return { ok: true, json: j, repariert: false };
   } catch {
     /* weiter mit Reparatur */
   }
   if (text[0] !== "{" && text[0] !== "[") {
     return { ok: false, json: null, repariert: false, grund: "kein_json" };
   }
+  if (text.length > REPARATUR_MAX_BYTES) {
+    return { ok: false, json: null, repariert: false, grund: "zu_gross" };
+  }
 
   // Stufe 1: Trailing Commas.
   const stufe1 = ohneTrailingCommas(text);
   if (stufe1 !== text) {
     try {
-      return { ok: true, json: JSON.parse(stufe1), repariert: true };
+      const j = JSON.parse(stufe1);
+      if (jsonTiefe(j) > 100) return { ok: false, json: null, repariert: false, grund: "zu_tief" };
+      return { ok: true, json: j, repariert: true };
     } catch {
       /* weiter */
     }
@@ -248,16 +293,21 @@ export function dilReparieren(roh: unknown): Reparatur {
   if (stufe2 && stufe2 !== stufe1) {
     try {
       const j = JSON.parse(stufe2);
-      if (!istLeeresArtefakt(j, stufe1)) return { ok: true, json: j, repariert: true };
+      if (!istLeeresArtefakt(j) && jsonTiefe(j) <= 100) return { ok: true, json: j, repariert: true };
     } catch {
       /* Schnittpunkte */
     }
   }
-  for (const kandidat of reparaturKandidaten(stufe1)) {
+  // Weniger Kandidaten bei groesseren Bloecken: jeder Lauf ist O(n) (gemessen
+  // 40 Kandidaten x 5 KB = 224 ms, 12 Kandidaten = 70 ms).
+  const kandidaten = stufe1.length > KANDIDATEN_MAX_BYTES
+    ? []
+    : reparaturKandidaten(stufe1, stufe1.length > 2048 ? 12 : 40);
+  for (const kandidat of kandidaten) {
     if (kandidat === stufe1 || kandidat === stufe2) continue;
     try {
       const j = JSON.parse(kandidat);
-      if (!istLeeresArtefakt(j, stufe1)) return { ok: true, json: j, repariert: true };
+      if (!istLeeresArtefakt(j) && jsonTiefe(j) <= 100) return { ok: true, json: j, repariert: true };
     } catch {
       /* nächster Kandidat */
     }
