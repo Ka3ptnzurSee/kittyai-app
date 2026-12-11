@@ -1411,7 +1411,44 @@ export function saubereVorschau(roh: unknown, maxLen = 300): string {
 /** Session-Dateiname als serverKey: nur unkritische Zeichen, max 512. */
 export function saubererServerKey(roh: unknown): string | undefined {
   const s = String(roh ?? "").trim();
-  return /^[A-Za-z0-9._-]{1,512}$/.test(s) ? s : undefined;
+  // Fuehrender Punkt raus: "..", "..." und ".bashrc" sind keine Session-Dateinamen,
+  // sondern Pfad-Fragmente. Erlaubt bleibt [A-Za-z0-9] am Anfang, dann . _ -
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,511}$/.test(s) ? s : undefined;
+}
+
+/**
+ * Naechste Remote-Huellen-Liste.
+ *
+ * Regel: eine leere Server-Antwort loescht den Cache NICHT sofort (sonst ist der
+ * Chats-Tab nach einem 200 + {chats:[]} offline leer). Erst wenn zwei Syncs
+ * hintereinander leer waren (`leerBestaetigt`), gilt der Server als wirklich leer.
+ */
+export function naechsteRemoteListe<T>(next: readonly T[], alt: readonly T[], leerBestaetigt = false): T[] {
+  const n = Array.isArray(next) ? next.slice() : [];
+  const a = Array.isArray(alt) ? alt.slice() : [];
+  if (n.length) return n;
+  if (!a.length) return a;
+  return leerBestaetigt ? [] : a;
+}
+
+/**
+ * Nutzlast fuer den Remote-Cache: echte Bytes (UTF-8) zaehlen, nicht UTF-16-Zeichen
+ * (Umlaute/Emoji kosten 2-4 Byte). Ueber dem Budget wird hinten gekuerzt, weil die
+ * Liste nach Zeit sortiert ist. `anzahl` sagt dem Aufrufer, wie viele Eintraege
+ * wirklich drin sind — kleiner als die Liste = Hinweis an den Nutzer.
+ */
+export function remoteCachePayload(
+  liste: readonly unknown[],
+  maxBytes = 512 * 1024,
+): { payload: string | null; anzahl: number } {
+  const enc = new TextEncoder();
+  const arr = Array.isArray(liste) ? liste.slice() : [];
+  if (!arr.length) return { payload: "[]", anzahl: 0 };
+  for (let n = arr.length; n >= 1; n = n > 1 ? Math.floor(n * 0.8) : 0) {
+    const s = JSON.stringify(arr.slice(0, n));
+    if (enc.encode(s).length <= maxBytes) return { payload: s, anzahl: n };
+  }
+  return { payload: null, anzahl: 0 };
 }
 
 /** Server-Zeitstempel: ms oder Sekunden, alles andere = 0 (nie Date.now() erfinden). */

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { mergeServerChats, saubererChatTitel, saubereVorschau, saubererServerKey, serverZeit } from "../lib.ts";
+import { mergeServerChats, naechsteRemoteListe, remoteCachePayload, saubererChatTitel, saubereVorschau, saubererServerKey, serverZeit } from "../lib.ts";
 
 type Local = {
   id: string;
@@ -158,4 +158,44 @@ test("S1: Zeitstempel aus der Zukunft wird verworfen (kein Anpinnen oben)", () =
   assert.equal(serverZeit(Date.now() + 400 * 86400_000), 0);
   const r = mergeServerChats<Local>([], [{ id: "z1", updatedAt: Date.now() + 400 * 86400_000 }]);
   assert.equal(r.remote[0].updatedAt, 0);
+});
+
+test("R2: nur Punkte als serverKey werden verworfen", () => {
+  for (const boese of ["..", "...", ".", ".bashrc", "-rf", "/abs/pfad"]) {
+    assert.equal(saubererServerKey(boese), undefined, boese);
+  }
+  assert.equal(saubererServerKey("a..b.jsonl"), "a..b.jsonl"); // innen erlaubt
+});
+
+test("R2: leere Server-Antwort loescht den Cache erst nach zwei leeren Syncs", () => {
+  const alt = [{ id: "a" }, { id: "b" }];
+  assert.deepEqual(naechsteRemoteListe([], alt, false).map((c) => c.id), ["a", "b"]);
+  assert.deepEqual(naechsteRemoteListe([], alt, true), []);
+  assert.deepEqual(naechsteRemoteListe([{ id: "c" }], alt, false).map((c) => c.id), ["c"]);
+  assert.deepEqual(naechsteRemoteListe([], []), []);
+  assert.deepEqual(naechsteRemoteListe(null as never, alt as never, false).map((c) => c.id), ["a", "b"]);
+});
+
+test("R2: Cache-Nutzlast zaehlt echte Bytes und kuerzt statt still zu verwerfen", () => {
+  const leer = remoteCachePayload([]);
+  assert.equal(leer.payload, "[]");
+  assert.equal(leer.anzahl, 0);
+
+  const klein = remoteCachePayload([{ id: "a", preview: "ü" }]);
+  assert.equal(klein.anzahl, 1);
+
+  // 40 Eintraege mit Emoji/Vorschau sprengen 2 KB -> anzahl < 40, aber gueltiges JSON.
+  const viele = Array.from({ length: 40 }, (_, i) => ({ id: `c${i}`, preview: "🎿ü".repeat(20) }));
+  const r = remoteCachePayload(viele, 2000);
+  assert.ok(r.payload);
+  const bytes = new TextEncoder().encode(r.payload!).length;
+  assert.ok(bytes <= 2000, `bytes ${bytes}`);
+  assert.ok(r.anzahl < 40 && r.anzahl > 0, `anzahl ${r.anzahl}`);
+  const wieder = JSON.parse(r.payload!);
+  assert.equal(wieder.length, r.anzahl);
+
+  // Ein einzelner Eintrag groesser als das Budget -> null (Aufrufer warnt).
+  const riesig = remoteCachePayload([{ id: "x", preview: "a".repeat(5000) }], 100);
+  assert.equal(riesig.payload, null);
+  assert.equal(riesig.anzahl, 0);
 });
