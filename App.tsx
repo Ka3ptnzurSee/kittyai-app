@@ -5380,100 +5380,20 @@ export default function App() {
     );
   }
 
-  return (
-    <SafeAreaView style={styles.safe}>
-      <StatusBar style="dark" />
-      <VoiceMode
-        visible={voiceOpen}
-        serverUrl={serverUrl}
-        authHeaders={authHeaders}
-        busy={activeChatId ? busyChatIds.has(activeChatId) : false}
-        colors={colors}
-        onSend={(text: string, voice?: boolean) => { void send(text, voice); }}
-        onInterrupt={() => { if (activeChatId) void abort(activeChatId); }}
-        onClose={() => setVoiceOpen(false)}
-      />
-
-      <View style={styles.header}>
-        {activeChatId && tab === "chats" ? (
-          <Pressable onPress={() => openChat(null)} style={styles.backBtn} hitSlop={8} accessibilityRole="button" accessibilityLabel="Zurück">
-            <Ionicons name="chevron-back" size={24} color={colors.accent} />
-          </Pressable>
-        ) : (
-          <View style={styles.logo}>
-            <Text style={styles.logoText}>K</Text>
-          </View>
-        )}
-        <View style={styles.headerTitles}>
-          <View style={styles.headerTitleRow}>
-            <Text style={styles.headerTitle} numberOfLines={1}>
-              {activeChatId && tab === "chats" ? activeChat?.title || "Chat" : "KittyAI"}
-            </Text>
-            {activeChatId && tab === "chats" && chatUsage && chatUsage.tokens > 0 ? (
-              <Pressable onPress={() => { void refreshUsage(activeChatId, true); }} style={styles.usagePill} hitSlop={6} accessibilityRole="button" accessibilityLabel="Verbrauch dieses Chats, antippen zum Aktualisieren">
-                <Text style={styles.usagePillText} numberOfLines={1}>
-                  {fmtTokens(chatUsage.tokens)} · {fmtUsd(chatUsage.cost)}
-                </Text>
-              </Pressable>
-            ) : null}
-          </View>
-          {activeChatId && tab === "chats" ? (
-            <Text style={styles.usageSub} numberOfLines={1}>
-              {balance && balance.ok && balance.total != null
-                ? `DeepSeek-Guthaben ${fmtUsd(balance.total)}`
-                : usageLoading ? "Verbrauch wird geladen …"
-                  : balance && balance.error ? `Guthaben nicht abrufbar: ${balance.error}` : "DeepSeek-Guthaben nicht abrufbar"}
-            </Text>
-          ) : (
-            <Text style={styles.usageSub} numberOfLines={1} onPress={() => { void refreshUsage(null, true); }}>
-              {balance && balance.ok && balance.total != null
-                ? `DeepSeek ${fmtUsd(balance.total)} übrig${totalUsage && totalUsage.byProvider && totalUsage.byProvider.deepseek ? ` · ${fmtUsd(totalUsage.byProvider.deepseek.cost)} verbraucht` : ""}`
-                : usageLoading ? "Guthaben wird geladen …"
-                  : balance && balance.error ? `Guthaben nicht abrufbar: ${balance.error}` : "Guthaben nicht abrufbar"}
-            </Text>
-          )}
-        </View>
-        <View style={styles.headerActions}>
-          {activeChatId && tab === "chats" ? (
-            <Pressable onPress={() => deleteChat(activeChatId)} style={styles.chip} hitSlop={6} accessibilityLabel="Chat löschen">
-              <Ionicons name="trash-outline" size={16} color={colors.danger} />
-            </Pressable>
-          ) : (
-            <Pressable onPress={() => newChat()} style={[styles.chip, styles.chipNew]} hitSlop={6} accessibilityLabel="Neuer Chat">
-              <View style={styles.chipRow}>
-                <Ionicons name="add" size={15} color="#fff" />
-                <Text style={styles.chipNewText}>Neu</Text>
-              </View>
-            </Pressable>
-          )}
-          <Pressable onPress={() => setSpeak((s) => !s)} style={[styles.iconBtn, speak && styles.chipActive]} hitSlop={6} accessibilityLabel={speak ? "Antworten vorlesen: an" : "Antworten vorlesen: aus"}>
-            <Ionicons name={speak ? "volume-high-outline" : "chatbubble-outline"} size={17} color={speak ? colors.accent : colors.text} />
-          </Pressable>
-        </View>
-      </View>
-
-      <TabsHeader
-        items={[
-          { key: "chats", label: "Chats", icon: "chatbubbles-outline" },
-          { key: "plugins", label: "Plugins", icon: "grid-outline" },
-          { key: "reha", label: "Reha", icon: "fitness-outline" },
-        ]}
-        value={tab === "plugins" ? "plugins" : tab === "reha" ? "reha" : "chats"}
-        onChange={(k) => setTab(k)}
-      />
-
-      {tab === "reha" ? (
-        <RehaTab serverUrl={serverUrl} authHeaders={authHeaders} />
-      ) : tab === "chats" ? (
-        activeChat ? (
-          <>
+  // Breite Geraete (iPad, Split-View, quer): Chatliste links, Unterhaltung rechts.
+  // Vorher gab es nur entweder/oder — auf 1024 px stand entweder die Liste oder ein
+  // einzelner Chat ueber die volle Breite.
+  const breit = istBreitLayout(win.width);
+  const splitBreite = splitListenBreite(win.width);
+  const chatAnsicht = (chat: Chat) => (
+    <>
             {/* Kein maintainVisibleContentPosition mehr: es hielt den Offset beim Nachrendern
                 fest und arbeitete damit gegen das „ans Ende springen" (Befund 26.11.2026). */}
             <FlatList ref={listRef}
               onLayout={(e) => {
                 const vp = e.nativeEvent.layout.height;
                 viewportRef.current = vp;
-                pilot.setViewport(activeChat.id, vp);
+                pilot.setViewport(chat.id, vp);
               }}
               data={listData}
               inverted
@@ -5489,8 +5409,8 @@ export default function App() {
                     onPress={() => {
                       // Wie der Auto-Pfad: Höhe+Offset merken, sonst springt der gelesene
                       // Text um die Höhe der einsetzenden 60 Bubbles (Review Runde 3).
-                      pilot.beginPrepend(activeChat.id);
-                      setChatWindow((w) => nextManualWindow(w, activeChat.messages.length));
+                      pilot.beginPrepend(chat.id);
+                      setChatWindow((w) => nextManualWindow(w, chat.messages.length));
                     }}
                     style={styles.loadOlder}
                   >
@@ -5532,7 +5452,7 @@ export default function App() {
                 maxScrollRef.current = max;
                 const logical = mirrorOffset(max, contentOffset.y);
                 // Messwerte während eines Sprungs/Stick-Modus verwirft der Pilot selbst.
-                pilot.onScroll(activeChat.id, {
+                pilot.onScroll(chat.id, {
                   offsetY: logical,
                   height: contentSize.height,
                   viewport: layoutMeasurement.height,
@@ -5544,8 +5464,8 @@ export default function App() {
                 // genau die Speicherspitze aus Build 132 (Review HIGH, 27.11.).
                 const nowMs = Date.now();
                 if (
-                  !pilot.isSticking(activeChat.id) &&
-                  pilot.hasUserScrolled(activeChat.id) &&
+                  !pilot.isSticking(chat.id) &&
+                  pilot.hasUserScrolled(chat.id) &&
                   shouldAutoLoadOlder({
                     offsetY: logical,
                     hidden: hiddenMessages,
@@ -5557,7 +5477,7 @@ export default function App() {
                   autoOlderRef.current = nowMs;
                   // beginPrepend merkt Höhe+Offset, damit der gelesene Text beim Einsetzen
                   // nicht springt (ScrollPilot.onContentSizeChange korrigiert).
-                  pilot.beginPrepend(activeChat.id);
+                  pilot.beginPrepend(chat.id);
                   // Deckel: automatisch höchstens bis CHAT_WINDOW_MAX laden, nie zurück
                   // unter ein bereits größeres Fenster (Review HIGH, Runde 2). Alles
                   // darüber nur per Knopf — sonst zieht ein einziger Wisch den ganzen
@@ -5568,12 +5488,12 @@ export default function App() {
               onScrollBeginDrag={() => {
                 // Echte Geste = der Nutzer übernimmt: Stick-Modus aus und alle geplanten
                 // Sprünge abbrechen (sonst reißt ein offener Timer zurück).
-                pilot.drag(activeChat.id);
+                pilot.drag(chat.id);
               }}
               onScrollEndDrag={() => {
                 // Ohne Bewegung war es nur ein Antippen: der gemerkte Startwert darf danach
                 // keine Layout-Änderung mehr als „gescrollt“ auslegen.
-                pilot.endDrag(activeChat.id);
+                pilot.endDrag(chat.id);
               }}
               onContentSizeChange={(_w, h) => {
                 // Höhe geändert (Batch nachgerendert, Server-Verlauf, Bild/DIL-Layout):
@@ -5582,12 +5502,12 @@ export default function App() {
                 // invertierten Liste (mirrorOffset) mit einem veralteten Maximum, sobald
                 // die Hoehe waechst (Nachladen, Bilder, DIL) — der Sprung landete daneben.
                 maxScrollRef.current = Math.max(0, h - viewportRef.current);
-                pilot.onContentSizeChange(activeChat.id, h);
+                pilot.onContentSizeChange(chat.id, h);
                 // Erstes Layout nach dem Öffnen = fertig gezeichnet: echte Millisekunden
                 // melden (das alte scroll_settle-ms war ein fester 1,5-s-Timer und damit
                 // als Latenz unbrauchbar).
-                if (paintStartRef.current > 0 && !paintReportedRef.current.has(activeChat.id)) {
-                  paintReportedRef.current.add(activeChat.id);
+                if (paintStartRef.current > 0 && !paintReportedRef.current.has(chat.id)) {
+                  paintReportedRef.current.add(chat.id);
                   if (paintReportedRef.current.size > 500) paintReportedRef.current.clear();
                   const ms = Date.now() - paintStartRef.current;
                   paintStartRef.current = 0;
@@ -5650,15 +5570,15 @@ export default function App() {
               </View>
             ) : null}
 
-            {activeChat.readOnly ? (
+            {chat.readOnly ? (
               <View style={styles.readOnlyBar}>
                 <Ionicons name="lock-closed-outline" size={14} color={colors.muted} />
                 <Text style={styles.readOnlyText} numberOfLines={2}>
-                  {activeChat.source === "terminal"
+                  {chat.source === "terminal"
                     ? "Terminal-Verlauf — hier nur lesbar. Weiterschreiben im Terminal (pi --resume)."
                     : "WhatsApp-Verlauf — Antworten laufen über WhatsApp."}
                 </Text>
-                <Pressable onPress={() => forkReadOnlyChat(activeChat)} hitSlop={8} style={styles.readOnlyBtn} accessibilityRole="button" accessibilityLabel="Als eigenen Chat fortsetzen">
+                <Pressable onPress={() => forkReadOnlyChat(chat)} hitSlop={8} style={styles.readOnlyBtn} accessibilityRole="button" accessibilityLabel="Als eigenen Chat fortsetzen">
                   <Text style={styles.readOnlyBtnText}>Übernehmen</Text>
                 </Pressable>
               </View>
@@ -5820,9 +5740,10 @@ export default function App() {
               </View>
               <Text style={styles.disclaimer}>KittyAI kann Fehler machen — wichtige Informationen prüfen.</Text>
             </KeyboardAvoidingView>
-          </>
-        ) : (
-          <>
+    </>
+  );
+  const listenAnsicht = (
+    <>
             {updateReady ? (
               <Pressable
                 onPress={() => { void Updates.reloadAsync().catch(() => {}); }}
@@ -5883,7 +5804,112 @@ export default function App() {
                 </View>
               }
             />
-          </>
+    </>
+  );
+  return (
+    <SafeAreaView style={styles.safe}>
+      <StatusBar style="dark" />
+      <VoiceMode
+        visible={voiceOpen}
+        serverUrl={serverUrl}
+        authHeaders={authHeaders}
+        busy={activeChatId ? busyChatIds.has(activeChatId) : false}
+        colors={colors}
+        onSend={(text: string, voice?: boolean) => { void send(text, voice); }}
+        onInterrupt={() => { if (activeChatId) void abort(activeChatId); }}
+        onClose={() => setVoiceOpen(false)}
+      />
+
+      <View style={styles.header}>
+        {activeChatId && tab === "chats" ? (
+          <Pressable onPress={() => openChat(null)} style={styles.backBtn} hitSlop={8} accessibilityRole="button" accessibilityLabel="Zurück">
+            <Ionicons name="chevron-back" size={24} color={colors.accent} />
+          </Pressable>
+        ) : (
+          <View style={styles.logo}>
+            <Text style={styles.logoText}>K</Text>
+          </View>
+        )}
+        <View style={styles.headerTitles}>
+          <View style={styles.headerTitleRow}>
+            <Text style={styles.headerTitle} numberOfLines={1}>
+              {activeChatId && tab === "chats" ? activeChat?.title || "Chat" : "KittyAI"}
+            </Text>
+            {activeChatId && tab === "chats" && chatUsage && chatUsage.tokens > 0 ? (
+              <Pressable onPress={() => { void refreshUsage(activeChatId, true); }} style={styles.usagePill} hitSlop={6} accessibilityRole="button" accessibilityLabel="Verbrauch dieses Chats, antippen zum Aktualisieren">
+                <Text style={styles.usagePillText} numberOfLines={1}>
+                  {fmtTokens(chatUsage.tokens)} · {fmtUsd(chatUsage.cost)}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+          {activeChatId && tab === "chats" ? (
+            <Text style={styles.usageSub} numberOfLines={1}>
+              {balance && balance.ok && balance.total != null
+                ? `DeepSeek-Guthaben ${fmtUsd(balance.total)}`
+                : usageLoading ? "Verbrauch wird geladen …"
+                  : balance && balance.error ? `Guthaben nicht abrufbar: ${balance.error}` : "DeepSeek-Guthaben nicht abrufbar"}
+            </Text>
+          ) : (
+            <Text style={styles.usageSub} numberOfLines={1} onPress={() => { void refreshUsage(null, true); }}>
+              {balance && balance.ok && balance.total != null
+                ? `DeepSeek ${fmtUsd(balance.total)} übrig${totalUsage && totalUsage.byProvider && totalUsage.byProvider.deepseek ? ` · ${fmtUsd(totalUsage.byProvider.deepseek.cost)} verbraucht` : ""}`
+                : usageLoading ? "Guthaben wird geladen …"
+                  : balance && balance.error ? `Guthaben nicht abrufbar: ${balance.error}` : "Guthaben nicht abrufbar"}
+            </Text>
+          )}
+        </View>
+        <View style={styles.headerActions}>
+          {activeChatId && tab === "chats" ? (
+            <Pressable onPress={() => deleteChat(activeChatId)} style={styles.chip} hitSlop={6} accessibilityLabel="Chat löschen">
+              <Ionicons name="trash-outline" size={16} color={colors.danger} />
+            </Pressable>
+          ) : (
+            <Pressable onPress={() => newChat()} style={[styles.chip, styles.chipNew]} hitSlop={6} accessibilityLabel="Neuer Chat">
+              <View style={styles.chipRow}>
+                <Ionicons name="add" size={15} color="#fff" />
+                <Text style={styles.chipNewText}>Neu</Text>
+              </View>
+            </Pressable>
+          )}
+          <Pressable onPress={() => setSpeak((s) => !s)} style={[styles.iconBtn, speak && styles.chipActive]} hitSlop={6} accessibilityLabel={speak ? "Antworten vorlesen: an" : "Antworten vorlesen: aus"}>
+            <Ionicons name={speak ? "volume-high-outline" : "chatbubble-outline"} size={17} color={speak ? colors.accent : colors.text} />
+          </Pressable>
+        </View>
+      </View>
+
+      <TabsHeader
+        items={[
+          { key: "chats", label: "Chats", icon: "chatbubbles-outline" },
+          { key: "plugins", label: "Plugins", icon: "grid-outline" },
+          { key: "reha", label: "Reha", icon: "fitness-outline" },
+        ]}
+        value={tab === "plugins" ? "plugins" : tab === "reha" ? "reha" : "chats"}
+        onChange={(k) => setTab(k)}
+      />
+
+      {tab === "reha" ? (
+        <RehaTab serverUrl={serverUrl} authHeaders={authHeaders} />
+      ) : tab === "chats" ? (
+        breit ? (
+          // Zwei Spalten: links bleibt die Liste sichtbar, rechts der offene Chat.
+          <View style={styles.splitRow}>
+            <View style={[styles.splitListe, { width: splitBreite }]}>{listenAnsicht}</View>
+            <View style={styles.splitChat}>
+              {activeChat ? (
+                chatAnsicht(activeChat)
+              ) : (
+                <View style={styles.splitLeer}>
+                  <Ionicons name="chatbubbles-outline" size={30} color={colors.muted} />
+                  <Text style={styles.splitLeerText}>Chat links auswählen</Text>
+                </View>
+              )}
+            </View>
+          </View>
+        ) : activeChat ? (
+          chatAnsicht(activeChat)
+        ) : (
+          listenAnsicht
         )
       ) : (
         <>
@@ -6257,6 +6283,12 @@ const styles = StyleSheet.create({
   tabTextActive: { color: colors.accent, fontWeight: "700" },
   tabRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   list: { flex: 1 },
+  // Breite Geraete: zwei Spalten (iPad 1024 px, Split-View, quer).
+  splitRow: { flex: 1, flexDirection: "row" },
+  splitListe: { borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: colors.border },
+  splitChat: { flex: 1 },
+  splitLeer: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10 },
+  splitLeerText: { color: colors.muted, fontSize: 13 },
   loadOlder: {
     alignSelf: "center",
     marginVertical: 10,

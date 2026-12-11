@@ -1287,7 +1287,11 @@ export function modelSections(options: ModelOption[]): { title: string; items: M
   const order: string[] = [];
   const buckets = new Map<string, ModelOption[]>();
   for (const o of options) {
-    const title = MODEL_GROUP_TITLES[o?.group || ""] || "";
+    // Eigenen Lookup statt direkter Index-Zugriff: group kommt vom Server und kann
+    // "toString"/"constructor"/"__proto__" heißen — dann liefert MODEL_GROUP_TITLES[...]
+    // eine Function bzw. ein Objekt, das als React-Child das Sheet crasht (Review R1).
+    const g = o?.group || "";
+    const title = Object.prototype.hasOwnProperty.call(MODEL_GROUP_TITLES, g) ? MODEL_GROUP_TITLES[g] : "";
     let bucket = buckets.get(title);
     if (!bucket) {
       bucket = [];
@@ -1321,6 +1325,20 @@ export function chatSourceCounts<T extends { source?: string; remote?: boolean }
     whatsapp: filterChatsBySource(chats, "whatsapp").length,
     terminal: filterChatsBySource(chats, "terminal").length,
   };
+}
+
+/** Ab dieser Breite (px) stehen Liste und Chat nebeneinander (iPad 1024, Split-View). */
+export const SPLIT_AB_PX = 700;
+
+/** Entscheidet das Zwei-Spalten-Layout. Eigene Funktion, damit die Grenze testbar ist. */
+export function istBreitLayout(breite: number): boolean {
+  return Number.isFinite(breite) && breite >= SPLIT_AB_PX;
+}
+
+/** Breite der linken Liste: 34 % der Flaeche, aber nie unter 280 und nie ueber 380 px. */
+export function splitListenBreite(breite: number): number {
+  if (!Number.isFinite(breite) || breite <= 0) return 280;
+  return Math.min(380, Math.max(280, Math.round(breite * 0.34)));
 }
 
 // ---------------------------------------------------------------------------
