@@ -47,7 +47,8 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "test": "node --experimental-strip-types --test",
-    "build": "tsc --noEmit"
+    "build": "tsc --noEmit",
+    "build:web": "expo export -p web --output-dir ../server/web/app --clear && node scripts/schreibe-web-version.mjs"
   },
   "private": true
 }
