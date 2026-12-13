@@ -71,7 +71,15 @@ export default function VoiceMode(props: VoiceModeProps) {
   const langModeRef = useRef<LangMode>(langMode);
   const sttLang = langMode === "auto" ? detectedLang : langMode;
   const sttLangRef = useRef(sttLang);
+  // Beide Refs im Render spiegeln: langModeRef vorher nur im Pillen-Handler -> jede
+  // andere Zustandsaenderung (Effect, Persistenz) liess die Auto-Erkennung auf dem
+  // alten Modus stehen. Beide Zuweisungen sind idempotent.
+  langModeRef.current = langMode;
   sttLangRef.current = sttLang;
+  // Sprache waehrend einer laufenden Aufnahme umschalten: der iOS-Erkenner behaelt
+  // seine Sprache bis zum Sessionende. Deshalb Session regulaer beenden und OHNE
+  // Nachricht neu starten (sonst gilt das Label bis zu 60 s fuer die falsche Sprache).
+  const langSwitchRef = useRef(false);
 
   // keepAudioSessionActive: false — der Player gibt die gemeinsame iOS-Audio-Session
   // nach jedem Satz frei (setActive(false, notifyOthersOnDeactivation)), sonst bleibt
@@ -508,6 +516,22 @@ export default function VoiceMode(props: VoiceModeProps) {
     const fromOwnStop = stopPendingRef.current;
     stopPendingRef.current = false;
     listeningRef.current = false;
+    // Sprachwechsel per Pille: alte Session endet, aber es wird NICHTS gesendet —
+    // der halbe Satz gehoert zur alten Sprache. Verworfen, Mikro sofort neu.
+    if (langSwitchRef.current) {
+      langSwitchRef.current = false;
+      stoppingRef.current = false;
+      finalSegmentsRef.current = "";
+      interimRef.current = "";
+      transcriptRef.current = "";
+      setTranscript("");
+      if (visibleRef.current) {
+        setPhase("hoeren");
+        if (restartRef.current) clearTimeout(restartRef.current);
+        restartRef.current = setTimeout(() => { restartRef.current = null; startListening(); }, 250);
+      }
+      return;
+    }
     // Unerwartetes end direkt nach einem start() (kein eigenes stop()) => Nachzuegler
     // der vorherigen Session (iOS liefert keine Session-ID). Nicht senden, aber auf
     // jeden Fall dafuer sorgen, dass wieder zugehoert wird — nie stumm bleiben.
@@ -795,6 +819,14 @@ export default function VoiceMode(props: VoiceModeProps) {
                   langModeRef.current = m;
                   setLangMode(m);
                   sttLangRef.current = m === "auto" ? detectedLang : m;
+                  // Laeuft gerade eine Aufnahme in einer anderen Sprache: Session
+                  // regulaer beenden; der end-Handler startet sie ohne Send neu.
+                  if (listeningRef.current && !stopPendingRef.current) {
+                    langSwitchRef.current = true;
+                    stopPendingRef.current = true;
+                    stoppingRef.current = true;
+                    try { ExpoSpeechRecognitionModule.stop(); } catch { /* schon aus */ }
+                  }
                 }}
                 style={[
                   styles.langPill,
