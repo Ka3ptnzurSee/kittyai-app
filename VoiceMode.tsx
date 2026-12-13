@@ -521,6 +521,13 @@ export default function VoiceMode(props: VoiceModeProps) {
     if (langSwitchRef.current) {
       langSwitchRef.current = false;
       stoppingRef.current = false;
+      // War der Satz schon vollstaendig und liegt nur ungesendet in der Pause
+      // (Nutzer tippt die Pille, bevor er den Orb tippt), darf das Umschalten ihn
+      // NICHT loeschen — er gehoert bereits zur alten Sprache und ist vollstaendig.
+      if (phaseRef.current === "pause") {
+        if (visibleRef.current) startListening();
+        return;
+      }
       finalSegmentsRef.current = "";
       interimRef.current = "";
       transcriptRef.current = "";
@@ -559,6 +566,10 @@ export default function VoiceMode(props: VoiceModeProps) {
     // Chat anzeigen muesste. speechErrorText() liefert dafuer null.
     const msg = speechErrorText(event);
     if (msg === null) {
+      // Sprachwechsel offen: Flag zuerst loeschen. Sonst bliebe es gesetzt, wenn
+      // finishUtterance() hier den restartRef-Watchdog abraeumt — und das naechste
+      // echte end wuerde verworfen (Satz ginge still verloren).
+      langSwitchRef.current = false;
       // Session starb mitten in der Aeusserung: das schon Gesprochene
       // abschicken (finishUtterance hoert danach von selbst wieder zu bzw.
       // sendet den Satz). Nie stumm bleiben, aber auch nicht endlos kreisen.
@@ -838,8 +849,9 @@ export default function VoiceMode(props: VoiceModeProps) {
                     }
                     // Fallback: kommt nach dem Umschalten ein error-Event statt eines
                     // end (z. B. 1101/216), haengt der Erkenner sonst tot in "hoeren".
-                    if (restartRef.current) clearTimeout(restartRef.current);
-                    restartRef.current = setTimeout(() => {
+                    // Ein laufender startListening-Retry (800 ms) darf dabei nicht
+                    // verworfen werden — dann uebernimmt er den Neustart selbst.
+                    if (!restartRef.current) restartRef.current = setTimeout(() => {
                       restartRef.current = null;
                       if (!visibleRef.current) { langSwitchRef.current = false; return; }
                       if (!langSwitchRef.current) return; // end kam rechtzeitig
