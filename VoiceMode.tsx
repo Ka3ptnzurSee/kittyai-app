@@ -665,6 +665,10 @@ export default function VoiceMode(props: VoiceModeProps) {
       suppressRef.current = true; // Events der schliessenden Session verwerfen
       listeningRef.current = false;
       stopPendingRef.current = false;
+      // Ohne das ueberlebt ein Sprachwechsel-Flag das Schliessen (die Komponente
+      // bleibt gemountet, nur `visible` wechselt) und das naechste echte end wuerde
+      // verworfen -> der erste Satz nach dem Wiederoeffnen ginge still verloren.
+      langSwitchRef.current = false;
       // Harter Abbruch auch beim Schliessen: Generation hoch (sonst spielt ein
       // schon fertig synthetisierter Satz noch ab), Synthese abbrechen, pausieren.
       genRef.current++;
@@ -718,6 +722,7 @@ export default function VoiceMode(props: VoiceModeProps) {
     suppressRef.current = true; // von stop() ausgeloestes Final-`result` verwerfen
     listeningRef.current = false;
     stopPendingRef.current = false;
+    langSwitchRef.current = false; // siehe Schliessen-Effekt: Flag darf nicht ueberleben
     try { ExpoSpeechRecognitionModule.stop(); } catch { /* aus */ }
     onInterrupt();
     sentRef.current = false;
@@ -819,13 +824,31 @@ export default function VoiceMode(props: VoiceModeProps) {
                   langModeRef.current = m;
                   setLangMode(m);
                   sttLangRef.current = m === "auto" ? detectedLang : m;
-                  // Laeuft gerade eine Aufnahme in einer anderen Sprache: Session
-                  // regulaer beenden; der end-Handler startet sie ohne Send neu.
-                  if (listeningRef.current && !stopPendingRef.current) {
+                  if (!visibleRef.current) return;
+                  // Flag IMMER setzen, sobald eine Session offen oder ein stop()
+                  // unterwegs ist: sonst wuerde ein bereits laufender Stille-/Cap-Stop
+                  // den halben Satz doch noch abschicken (widersprach dem Zweck).
+                  const sessionOpen = listeningRef.current || stopPendingRef.current || stoppingRef.current;
+                  if (sessionOpen) {
                     langSwitchRef.current = true;
-                    stopPendingRef.current = true;
-                    stoppingRef.current = true;
-                    try { ExpoSpeechRecognitionModule.stop(); } catch { /* schon aus */ }
+                    if (listeningRef.current && !stopPendingRef.current) {
+                      stopPendingRef.current = true;
+                      stoppingRef.current = true;
+                      try { ExpoSpeechRecognitionModule.stop(); } catch { /* schon aus */ }
+                    }
+                    // Fallback: kommt nach dem Umschalten ein error-Event statt eines
+                    // end (z. B. 1101/216), haengt der Erkenner sonst tot in "hoeren".
+                    if (restartRef.current) clearTimeout(restartRef.current);
+                    restartRef.current = setTimeout(() => {
+                      restartRef.current = null;
+                      if (!visibleRef.current) { langSwitchRef.current = false; return; }
+                      if (!langSwitchRef.current) return; // end kam rechtzeitig
+                      langSwitchRef.current = false;
+                      stoppingRef.current = false;
+                      stopPendingRef.current = false;
+                      listeningRef.current = false;
+                      startListening();
+                    }, 1800);
                   }
                 }}
                 style={[
