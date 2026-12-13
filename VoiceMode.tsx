@@ -426,7 +426,7 @@ export default function VoiceMode(props: VoiceModeProps) {
       } else {
         transcriptRef.current = "";
         setTranscript("");
-        setPhase("hoeren");
+        setPhaseNow("hoeren");
         if (restartRef.current) clearTimeout(restartRef.current);
         restartRef.current = setTimeout(() => { restartRef.current = null; startListening(); }, 800);
       }
@@ -583,10 +583,21 @@ export default function VoiceMode(props: VoiceModeProps) {
       // kehrt wegen stoppingRef sofort zurueck -> ohne eigenen Neustart bliebe das
       // Mikro tot. Deshalb hier direkt neu starten (startListening raeumt das Flag).
       if (langSwitchRef.current) {
+        // Ein vollstaendiger, ungesendeter Pausen-Satz darf auch hier nicht
+        // verloren gehen: startListening() leert das Transkript selbst.
+        if (phaseRef.current === "pause") {
+          langSwitchRef.current = false;
+          return;
+        }
         stoppingRef.current = false;
         stopPendingRef.current = false;
         listeningRef.current = false;
-        if (visibleRef.current) startListening();
+        // Nicht direkt starten: start() scheitert unmittelbar nach stop() am noch
+        // laufenden Shutdown des Moduls (1101/216-Karussell). 800 ms wie ueberall.
+        if (visibleRef.current) {
+          if (restartRef.current) clearTimeout(restartRef.current);
+          restartRef.current = setTimeout(() => { restartRef.current = null; startListening(); }, 800);
+        }
         return;
       }
       // Session starb mitten in der Aeusserung: das schon Gesprochene
@@ -756,7 +767,7 @@ export default function VoiceMode(props: VoiceModeProps) {
     try { ExpoSpeechRecognitionModule.stop(); } catch { /* aus */ }
     onInterrupt();
     sentRef.current = false;
-    setPhase("hoeren");
+    setPhaseNow("hoeren");
     if (restartRef.current) clearTimeout(restartRef.current);
     // 800 ms wie im uebrigen Code: start() direkt nach stop() scheitert am noch
     // laufenden Shutdown des Moduls (siehe Kommentar bei der Kurz-Text-Verwerfung).
