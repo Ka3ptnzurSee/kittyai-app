@@ -455,7 +455,7 @@ export default function VoiceMode(props: VoiceModeProps) {
       if (answerRef.current.trim()) return; // Antwort laeuft, nur langsam
       setError("Keine Antwort vom Server — ich höre wieder zu.");
       sentRef.current = false;
-      setPhase(handsfreeRef.current ? "hoeren" : "pause");
+      setPhaseNow(handsfreeRef.current ? "hoeren" : "pause");
       if (handsfreeRef.current) {
         if (restartRef.current) clearTimeout(restartRef.current);
         restartRef.current = setTimeout(() => { restartRef.current = null; startListening(); }, 600);
@@ -594,6 +594,10 @@ export default function VoiceMode(props: VoiceModeProps) {
         listeningRef.current = false;
         // Nicht direkt starten: start() scheitert unmittelbar nach stop() am noch
         // laufenden Shutdown des Moduls (1101/216-Karussell). 800 ms wie ueberall.
+        // WICHTIG: langSwitchRef bleibt bis dahin gesetzt. iOS liefert oft
+        // error -> end; ohne Flag fiele dieses end in den Sende-Pfad und schickte
+        // das halbe Fragment der ALTEN Sprache ab (startedAt ist noch alt, weil
+        // startListening erst nach 800 ms laeuft). Das Flag loescht startListening.
         if (visibleRef.current) {
           if (restartRef.current) clearTimeout(restartRef.current);
           restartRef.current = setTimeout(() => { restartRef.current = null; startListening(); }, 800);
@@ -651,7 +655,7 @@ export default function VoiceMode(props: VoiceModeProps) {
       // "denkt" stehen. Mikro wieder aufmachen, damit man weiterreden kann.
       if (!sentences.length && !queueRef.current.length && !playingRef.current) {
         sentRef.current = false;
-        setPhase(handsfreeRef.current ? "hoeren" : "pause");
+        setPhaseNow(handsfreeRef.current ? "hoeren" : "pause");
         reopenMic(600);
       }
     };
@@ -676,7 +680,7 @@ export default function VoiceMode(props: VoiceModeProps) {
       try { void player.seekTo?.(0)?.catch(() => { /* aus */ }); } catch { /* aus */ }
       setError(msg || "Keine Antwort vom Server - bitte nochmal.");
       sentRef.current = false;
-      setPhase(handsfreeRef.current ? "hoeren" : "pause");
+      setPhaseNow(handsfreeRef.current ? "hoeren" : "pause");
       reopenMic(600);
     };
     return () => {
