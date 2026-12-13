@@ -18,6 +18,7 @@ import {
   SPEECH_RESTART_MS,
   SPEECH_SESSION_CAP_MS,
   coalesceForSpeech,
+  detectSpeechLang,
   meaningfulSpeech,
   shouldAutoSend,
   speechErrorText,
@@ -59,7 +60,18 @@ const THINK_MS = 20000;
 
 export default function VoiceMode(props: VoiceModeProps) {
   const { visible, serverUrl, authHeaders, busy, colors, onSend, onInterrupt, onClose } = props;
-  const language = props.language || "de-DE";
+  // Sprache: "auto" erkennt pro Satz (iOS-Erkenner braucht eine feste Sprache je
+  // Session -> die erkannte Sprache bestimmt den NAECHSTEN Satz; das Vorlesen
+  // laesst dem Server die Wahl, der erkennt je Satz selbst).
+  type LangMode = "auto" | "de-DE" | "en-US";
+  const [langMode, setLangMode] = useState<LangMode>(
+    props.language === "de-DE" || props.language === "en-US" ? props.language : "auto",
+  );
+  const [detectedLang, setDetectedLang] = useState<"de-DE" | "en-US">("de-DE");
+  const langModeRef = useRef<LangMode>(langMode);
+  const sttLang = langMode === "auto" ? detectedLang : langMode;
+  const sttLangRef = useRef(sttLang);
+  sttLangRef.current = sttLang;
 
   // keepAudioSessionActive: false — der Player gibt die gemeinsame iOS-Audio-Session
   // nach jedem Satz frei (setActive(false, notifyOthersOnDeactivation)), sonst bleibt
@@ -178,7 +190,11 @@ export default function VoiceMode(props: VoiceModeProps) {
         headers: { ...authHeaders(), "Content-Type": "application/json" },
         // Sprache mitschicken: ohne Feld raet der Server aus Umlauten/Woertern und
         // schickt deutsche Saetze in die englische Klon-Stimme.
-        body: JSON.stringify({ text, language }),
+        // "auto": kein language-Feld mitschicken -> der Server erkennt die
+        // Sprache je Satz (gemessen: EN -> en, DE -> de). Vorher stand hier
+        // immer "de-DE", dadurch wurde englisches Wortmaterial mit der
+        // deutschen Stimme vorgelesen.
+        body: JSON.stringify(langMode === "auto" ? { text } : { text, language: langMode }),
         signal: ctrl.signal,
       });
       if (!res.ok) throw new Error("TTS HTTP " + res.status);
@@ -199,7 +215,7 @@ export default function VoiceMode(props: VoiceModeProps) {
       }
       throw e;
     }
-  }, [serverUrl, authHeaders, language]);
+  }, [serverUrl, authHeaders, langMode]);
 
   /** Bis zu zwei Saetze vorholen — TTS laeuft parallel zur Wiedergabe. */
   const fill = useCallback(() => {
@@ -298,7 +314,7 @@ export default function VoiceMode(props: VoiceModeProps) {
       setPhase("hoeren");
       startedAtRef.current = Date.now();
       ExpoSpeechRecognitionModule.start({
-        lang: language,
+        lang: sttLangRef.current,
         interimResults: true,
         continuous: true,
         addsPunctuation: true,
@@ -343,7 +359,7 @@ export default function VoiceMode(props: VoiceModeProps) {
     } finally {
       startingRef.current = false;
     }
-  }, [language]);
+  }, []);
 
   /** Mikro wieder aufmachen, damit man ohne Tap weiterreden kann (Freihändig). */
   const reopenMic = useCallback((delay: number = RESTART_MS) => {
@@ -470,6 +486,13 @@ export default function VoiceMode(props: VoiceModeProps) {
         ? `${finalSegmentsRef.current} ${t}`
         : t;
       interimRef.current = "";
+      // Modus "auto": aus dem finalen Text bestimmen, mit welcher Sprache der
+      // NAECHSTE Satz erkannt wird. Ohne das blieb Englisch dauerhaft in der
+      // deutschen Erkennung haengen (Gemurmel -> falsche Antwort).
+      if (langModeRef.current === "auto") {
+        const d = detectSpeechLang(finalSegmentsRef.current);
+        setDetectedLang(d === "en" ? "en-US" : "de-DE");
+      }
     } else if (!stoppingRef.current) {
       interimRef.current = t; // nur Anzeige, nie alleiniger Nachrichtentext
     }
@@ -764,6 +787,34 @@ export default function VoiceMode(props: VoiceModeProps) {
         ) : null}
 
         <View style={styles.metaRow}>
+          <View style={styles.langRow}>
+            {(["auto", "de-DE", "en-US"] as LangMode[]).map((m) => (
+              <Pressable
+                key={m}
+                onPress={() => {
+                  langModeRef.current = m;
+                  setLangMode(m);
+                  sttLangRef.current = m === "auto" ? detectedLang : m;
+                }}
+                style={[
+                  styles.langPill,
+                  { borderColor: colors.border },
+                  langMode === m ? { backgroundColor: colors.accent, borderColor: colors.accent } : null,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel={"Sprache " + (m === "auto" ? "automatisch" : m === "de-DE" ? "Deutsch" : "Englisch")}
+              >
+                <Text style={[styles.langText, { color: langMode === m ? "#ffffff" : colors.muted }]}>
+                  {m === "auto" ? "AUTO" : m === "de-DE" ? "DE" : "EN"}
+                </Text>
+              </Pressable>
+            ))}
+            {langMode === "auto" ? (
+              <Text style={[styles.meta, { color: colors.muted }]}>
+                {sttLang === "en-US" ? "hört EN" : "hört DE"}
+              </Text>
+            ) : null}
+          </View>
           {engine ? <Text style={[styles.meta, { color: colors.muted }]}>{engine}</Text> : null}
           {metrics ? <Text style={[styles.meta, { color: colors.muted }]}>{metrics}</Text> : null}
         </View>
@@ -797,6 +848,9 @@ const styles = StyleSheet.create({
   transcript: { fontSize: 17, textAlign: "center", lineHeight: 24 },
   answer: { fontSize: 15, textAlign: "center", lineHeight: 22, opacity: 0.9 },
   metaRow: { flexDirection: "row", gap: 10, flexWrap: "wrap", justifyContent: "center" },
+  langRow: { flexDirection: "row", gap: 6, alignItems: "center" },
+  langPill: { paddingHorizontal: 10, paddingVertical: 3, borderRadius: 10, borderWidth: 1 },
+  langText: { fontSize: 11, fontWeight: "700" },
   meta: { fontSize: 12 },
   error: { fontSize: 13, textAlign: "center" },
   footer: { flexDirection: "row", justifyContent: "center", gap: 12, paddingBottom: 26, paddingTop: 6 },

@@ -169,3 +169,21 @@ test("coalesceForSpeech: leere Einheiten fallen weg", () => {
   assert.deepStrictEqual(coalesceForSpeech([]), []);
   assert.deepStrictEqual(coalesceForSpeech(["", "  "]), []);
 });
+
+// 13.12.2026: Sprachmodus "auto" — der iOS-Erkenner braucht eine feste Sprache
+// pro Session; ohne Umschalter blieb Englisch in der deutschen Erkennung haengen.
+import { detectSpeechLang } from "../voice.ts";
+test("detectSpeechLang: deutsche Saetze", () => {
+  assert.equal(detectSpeechLang("Ich komme gerade vom Klettern in der Sächsischen Schweiz."), "de");
+  assert.equal(detectSpeechLang("Kannst du mir das nochmal erklären?"), "de");
+  assert.equal(detectSpeechLang("Wieso ist die Antwort so lang?"), "de");
+});
+test("detectSpeechLang: englische Saetze", () => {
+  assert.equal(detectSpeechLang("I just came back from climbing, the route was brutal."), "en");
+  assert.equal(detectSpeechLang("Can you explain that again please?"), "en");
+  assert.equal(detectSpeechLang("It's not working, can you check this"), "en");
+});
+test("detectSpeechLang: leer faellt auf Deutsch zurueck", () => {
+  assert.equal(detectSpeechLang(""), "de");
+  assert.equal(detectSpeechLang(null), "de");
+});

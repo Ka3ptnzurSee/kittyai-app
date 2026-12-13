@@ -219,3 +219,49 @@ export function takeSentences(buffer: string, force = false): { sentences: strin
   return { sentences: expanded, rest };
 }
 
+
+/**
+ * Grobe Sprachbestimmung fuer den Sprachmodus "auto".
+ *
+ * Hintergrund (gemessen 13.12.2026): Der iOS-Erkenner braucht EINE feste Sprache
+ * pro Session. Die App hatte "de-DE" fest verdrahtet -> englisch gesprochene
+ * Saetze kamen als deutsche Kette zurueck (falsche Transkription, falsche
+ * Antwort, englischer Text in deutscher Stimme).
+ *
+ * Diese Heuristik laeuft NACH dem finalen Transkript und bestimmt nur, mit
+ * welcher Sprache der NAECHSTE Satz erkannt wird. Sie ist absichtlich billig
+ * (kein Netz, kein Modell) und entscheidet nur zwischen Deutsch und Englisch.
+ */
+export function detectSpeechLang(text: string | null | undefined): "de" | "en" {
+  const s = String(text || "");
+  const words = s.toLowerCase().match(/[a-zäöüß']+/g) || [];
+  if (!words.length) return "de";
+  const de = new Set([
+    "der", "die", "das", "und", "ist", "nicht", "ich", "du", "wir", "ihr", "sie", "es",
+    "ein", "eine", "einen", "einem", "mit", "für", "fuer", "auf", "von", "zu", "zum",
+    "zur", "im", "in", "am", "an", "aber", "auch", "noch", "schon", "wie", "was", "wer",
+    "warum", "wieso", "wo", "wann", "bitte", "danke", "kann", "kannst", "muss", "soll",
+    "habe", "haben", "hat", "war", "sind", "bin", "bist", "geht", "machen", "mache",
+    "jetzt", "heute", "morgen", "gestern", "mal", "doch", "ja", "nein", "oder", "dass",
+    "wenn", "weil", "dann", "mehr", "viel", "gut", "gerade", "wieder", "nochmal",
+  ]);
+  const en = new Set([
+    "the", "and", "is", "are", "was", "were", "not", "i", "you", "we", "they", "it",
+    "a", "an", "with", "for", "on", "of", "to", "at", "but", "also", "still", "already",
+    "how", "what", "who", "why", "where", "when", "please", "thanks", "thank", "can",
+    "could", "should", "must", "have", "has", "had", "am", "be", "does", "do", "did",
+    "make", "goes", "going", "now", "today", "tomorrow", "yesterday", "just", "yes",
+    "no", "or", "that", "if", "because", "then", "more", "much", "good", "again",
+  ]);
+  let d = 0;
+  let e = 0;
+  for (const w of words) {
+    if (de.has(w)) d += 1;
+    if (en.has(w)) e += 1;
+  }
+  // Umlaute/SZ sind ein starkes deutsches Signal, Apostroph-Kurzformen ("it's",
+  // "don't") ein englisches.
+  if (/[äöüß]/i.test(s)) d += 3;
+  if (/\b\w+'(s|t|re|ll|ve|m|d)\b/i.test(s)) e += 2;
+  return e > d ? "en" : "de";
+}
