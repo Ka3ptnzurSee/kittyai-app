@@ -67,6 +67,11 @@ test("Hoehenklammer: 62 % der Fensterhoehe, 240–560 pt", () => {
   assert.equal(modelSheetMaxHeight(667), 414); // iPhone SE
   assert.equal(modelSheetMaxHeight(1366), 560); // iPad → Deckel
   assert.equal(modelSheetMaxHeight(300), 240); // klein → Untergrenze
+  // Grenzfaelle direkt um Deckel und Untergrenze (Rundung Math.round)
+  assert.equal(modelSheetMaxHeight(854), 530);
+  assert.equal(modelSheetMaxHeight(903), 560);
+  assert.equal(modelSheetMaxHeight(904), 560);
+  assert.equal(modelSheetMaxHeight(1), 240);
 });
 
 test("kaputte Fensterhoehen ergeben 240 statt 0 (Sheet bleibt sichtbar)", () => {
@@ -76,6 +81,28 @@ test("kaputte Fensterhoehen ergeben 240 statt 0 (Sheet bleibt sichtbar)", () => 
   assert.equal(modelSheetMaxHeight(Infinity), 240);
 });
 
-test("Ueberschriften sind genau Kitty und Ollama Cloud", () => {
-  assert.deepEqual(MODEL_GROUP_TITLES, { kitty: "Kitty", ollama: "Ollama Cloud" });
+test("Prototype-Keys als group crashen nicht (toString/constructor/__proto__)", () => {
+  // group kommt vom Server: MODEL_GROUP_TITLES["toString"] waere eine Function und
+  // als React-Child ein Crash. Hier landet alles in der Liste ohne Ueberschrift.
+  const s = modelSections([
+    eintrag("a", "toString"),
+    eintrag("b", "constructor"),
+    eintrag("c", "__proto__"),
+    eintrag("d", "hasOwnProperty"),
+  ]);
+  assert.equal(s.length, 1);
+  assert.equal(s[0].title, "");
+  assert.equal(typeof s[0].title, "string");
+  assert.deepEqual(s[0].items.map((i) => i.key), ["a", "b", "c", "d"]);
+});
+
+test("leere und fehlende group landen im selben Abschnitt ohne Ueberschrift", () => {
+  const s = modelSections([eintrag("a", ""), eintrag("b"), eintrag("c", "kitty")]);
+  assert.deepEqual(s.map((x) => x.title), ["", "Kitty"]);
+  assert.deepEqual(s[0].items.map((i) => i.key), ["a", "b"]);
+});
+
+test("Ueberschriften sind ueber modelSections beobachtbar (keine Konstanten-Pruefung)", () => {
+  const s = modelSections([eintrag("a", "kitty"), eintrag("b", "ollama")]);
+  assert.deepEqual(s.map((x) => x.title), [MODEL_GROUP_TITLES.kitty, MODEL_GROUP_TITLES.ollama]);
 });

@@ -13,6 +13,7 @@ import {
   splitDilBlocks,
   DilCelError,
   isSafeImageSrc,
+  umlFlaechen,
   sliderWert,
   cellWert,
 } from "../dil.ts";
@@ -436,4 +437,76 @@ test("CEL: Fehler bleiben Fehler, nichts crasht", () => {
   assert.throws(() => evalCel("(((((((((((1", scope), DilCelError);
   assert.throws(() => evalCel("state.x; alert(1)", scope), DilCelError);
   assert.strictEqual(evalCel("1 / 0", scope), null);
+});
+
+// UML-Knotenflaechen: Server-JSON ist nicht vertrauenswuerdig (NaN/Infinity/negativ/riesig).
+test("umlFlaechen filtert kaputte Knoten und klemmt auf 0..100", () => {
+  const ok = umlFlaechen([
+    { x: 10, y: 20, w: 30, h: 5, text: "A" },
+    { x: "50", y: "60", w: "10", h: "5", text: "B" },
+  ]);
+  assert.strictEqual(ok.length, 2);
+  assert.deepStrictEqual(ok[0], { x: 10, y: 20, w: 30, h: 5, text: "A" });
+
+  // Unbrauchbare Koordinaten → Knoten verworfen; fehlende/kaputte Groesse → Default 4/3.
+  const ohneXy = umlFlaechen([
+    { x: NaN, y: 1, w: 1, h: 1 },
+    { x: 1, y: Infinity, w: 1, h: 1 },
+    { x: "", y: 1, w: 1, h: 1 },
+    { y: 1, w: 1, h: 1 },
+    null,
+    "text",
+    42,
+  ]);
+  assert.strictEqual(ohneXy.length, 0);
+
+  const mitDefault = umlFlaechen([
+    { x: 1, y: 1, w: "abc", h: 1 },
+    { x: 1, y: 1, w: 1 },
+  ]);
+  // Mindestgroesse 4/3 gilt auch für gültige, aber zu kleine Werte (antippbar bleiben).
+  assert.deepStrictEqual(mitDefault[0], { x: 1, y: 1, w: 4, h: 3, text: "" });
+  assert.deepStrictEqual(mitDefault[1], { x: 1, y: 1, w: 4, h: 3, text: "" });
+  assert.deepStrictEqual(umlFlaechen([{ x: 1, y: 1 }])[0], { x: 1, y: 1, w: 4, h: 3, text: "" });
+  // max-Guard: NaN/0/negativ → 120 statt unbegrenzt.
+  const vieleKnoten = Array.from({ length: 300 }, () => ({ x: 1, y: 1, w: 4, h: 3 }));
+  assert.strictEqual(umlFlaechen(vieleKnoten, NaN).length, 120);
+  assert.strictEqual(umlFlaechen(vieleKnoten, 0).length, 1);
+  assert.strictEqual(umlFlaechen(vieleKnoten, 1000).length, 300);
+
+  const geklemmt = umlFlaechen([{ x: -50, y: 500, w: 0.1, h: 999, text: "x" }]);
+  // x=-50 → 0, y=500 → 100, w=0.1 → 4, h=999 → 100; danach bleibt die Flaeche im Bild
+  // (x <= 100-w, y <= 100-h) → x=0, y=0.
+  assert.deepStrictEqual(geklemmt[0], { x: 0, y: 0, w: 4, h: 100, text: "x" });
+
+  assert.deepStrictEqual(umlFlaechen(null), []);
+  assert.deepStrictEqual(umlFlaechen("[]"), []);
+});
+
+test("umlFlaechen begrenzt Anzahl und Textlaenge", () => {
+  const viele = Array.from({ length: 500 }, () => ({ x: 1, y: 1, w: 2, h: 2, text: "x".repeat(900) }));
+  const r = umlFlaechen(viele);
+  assert.strictEqual(r.length, 120);
+  assert.strictEqual(r[0].text.length, 400);
+  assert.strictEqual(umlFlaechen(viele, 3).length, 3);
+});
+
+// Coercion-Fallen: Objekte aus Server-JSON dürfen keinen Render-Crash auslösen.
+test("umlFlaechen crasht nicht an Objekt-Werten (toString/valueOf)", () => {
+  const r = umlFlaechen([
+    { x: { toString: 1 }, y: 1, w: 1, h: 1, text: "A" },
+    { x: 1, y: { valueOf: null }, w: 1, h: 1, text: "A" },
+    { x: 1, y: 1, w: 1, h: 1, text: { toString: 1 } },
+    { x: 1, y: 1, w: 1, h: 1, text: { a: 1 } },
+  ]);
+  assert.strictEqual(r.length, 2);
+  assert.strictEqual(r[0].text, "");
+  assert.strictEqual(r[1].text, "");
+});
+
+test("umlFlaechen haelt Flaechen im Bild (x+w <= 100)", () => {
+  const r = umlFlaechen([{ x: 95, y: 99, w: 40, h: 30, text: "Rand" }]);
+  assert.deepStrictEqual(r[0], { x: 60, y: 70, w: 40, h: 30, text: "Rand" });
+  const mitte = umlFlaechen([{ x: 10, y: 10, w: 20, h: 20 }]);
+  assert.deepStrictEqual(mitte[0], { x: 10, y: 10, w: 20, h: 20, text: "" });
 });
