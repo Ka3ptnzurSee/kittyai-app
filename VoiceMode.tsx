@@ -172,6 +172,13 @@ export default function VoiceMode(props: VoiceModeProps) {
   const finishRef = useRef<() => void>(() => {});
 
   useEffect(() => { phaseRef.current = phase; }, [phase]);
+  // phaseRef zusaetzlich SYNCHRON mitschreiben, wo setPhase("pause") gerufen wird:
+  // der Effect oben laeuft erst nach dem Commit, ein direkt folgendes end-Event
+  // sah sonst noch "hoeren" und verwarf einen vollstaendigen Pausen-Satz.
+  const setPhaseNow = useCallback((p: Phase) => {
+    phaseRef.current = p;
+    setPhase(p);
+  }, []);
   useEffect(() => { visibleRef.current = visible; }, [visible]);
   useEffect(() => { busyRef.current = busy; }, [busy]);
   useEffect(() => { handsfreeRef.current = handsfree; }, [handsfree]);
@@ -250,7 +257,7 @@ export default function VoiceMode(props: VoiceModeProps) {
     const job = inflightRef.current.shift();
     if (!job) {
       if (!busyRef.current) {
-        setPhase("pause");
+        setPhaseNow("pause");
         if (handsfreeRef.current) {
           if (restartRef.current) clearTimeout(restartRef.current);
           restartRef.current = setTimeout(() => { restartRef.current = null; startListening(); }, RESTART_MS);
@@ -315,11 +322,15 @@ export default function VoiceMode(props: VoiceModeProps) {
       if (watchdogRef.current) { clearTimeout(watchdogRef.current); watchdogRef.current = null; }
       // Stille-Timer der vorigen Session darf die neue Aufnahme nicht stoppen.
       if (silenceRef.current) { clearTimeout(silenceRef.current); silenceRef.current = null; }
+      // Frische Session: ein offener Sprachwechsel ist damit erfuellt. Ohne das
+      // bliebe das Flag nach einem Retry/Neustart stehen und das naechste echte
+      // end-Event wuerde den Satz still verwerfen.
+      langSwitchRef.current = false;
       transcriptRef.current = "";
       finalSegmentsRef.current = "";
       interimRef.current = "";
       setTranscript("");
-      setPhase("hoeren");
+      setPhaseNow("hoeren");
       startedAtRef.current = Date.now();
       ExpoSpeechRecognitionModule.start({
         lang: sttLangRef.current,
@@ -411,7 +422,7 @@ export default function VoiceMode(props: VoiceModeProps) {
         // der Nutzer entscheidet (Orb tippen).
         transcriptRef.current = text;
         setTranscript(text);
-        setPhase("pause");
+        setPhaseNow("pause");
       } else {
         transcriptRef.current = "";
         setTranscript("");
@@ -525,7 +536,9 @@ export default function VoiceMode(props: VoiceModeProps) {
       // (Nutzer tippt die Pille, bevor er den Orb tippt), darf das Umschalten ihn
       // NICHT loeschen — er gehoert bereits zur alten Sprache und ist vollstaendig.
       if (phaseRef.current === "pause") {
-        if (visibleRef.current) startListening();
+        // Satz bleibt stehen; im Pausen-Zustand oeffnet NUR der Orb-Tipp das Mikro
+        // (ohne Freihand wird nichts automatisch gesendet). startListening() hier
+        // wuerde das Transkript selbst leeren (Z. 315-320) — also nur zurueck.
         return;
       }
       finalSegmentsRef.current = "";
@@ -533,7 +546,7 @@ export default function VoiceMode(props: VoiceModeProps) {
       transcriptRef.current = "";
       setTranscript("");
       if (visibleRef.current) {
-        setPhase("hoeren");
+        setPhaseNow("hoeren");
         if (restartRef.current) clearTimeout(restartRef.current);
         restartRef.current = setTimeout(() => { restartRef.current = null; startListening(); }, 250);
       }
@@ -566,10 +579,16 @@ export default function VoiceMode(props: VoiceModeProps) {
     // Chat anzeigen muesste. speechErrorText() liefert dafuer null.
     const msg = speechErrorText(event);
     if (msg === null) {
-      // Sprachwechsel offen: Flag zuerst loeschen. Sonst bliebe es gesetzt, wenn
-      // finishUtterance() hier den restartRef-Watchdog abraeumt — und das naechste
-      // echte end wuerde verworfen (Satz ginge still verloren).
-      langSwitchRef.current = false;
+      // Sprachwechsel offen: die Session stirbt am Teardown-Fehler, finishUtterance
+      // kehrt wegen stoppingRef sofort zurueck -> ohne eigenen Neustart bliebe das
+      // Mikro tot. Deshalb hier direkt neu starten (startListening raeumt das Flag).
+      if (langSwitchRef.current) {
+        stoppingRef.current = false;
+        stopPendingRef.current = false;
+        listeningRef.current = false;
+        if (visibleRef.current) startListening();
+        return;
+      }
       // Session starb mitten in der Aeusserung: das schon Gesprochene
       // abschicken (finishUtterance hoert danach von selbst wieder zu bzw.
       // sendet den Satz). Nie stumm bleiben, aber auch nicht endlos kreisen.
@@ -578,7 +597,7 @@ export default function VoiceMode(props: VoiceModeProps) {
       if (lifeEndsRef.current >= 5) {
         // Deckel erreicht: nicht stumm in "hoeren" haengen bleiben, sondern
         // sichtbar in den Pausen-Zustand und den Nutzer neu starten lassen.
-        setPhase("pause");
+        setPhaseNow("pause");
         setError("Spracherkennung startet nicht — bitte Modus neu öffnen.");
         return;
       }
