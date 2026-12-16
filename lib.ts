@@ -235,6 +235,7 @@ const TOOL_META: Record<string, ToolMeta> = {
   edit: { label: "Datei bearbeiten", icon: "✏", category: "file" },
   // Web
   web_fetch: { label: "Webseite abrufen", icon: "◎", category: "web" },
+  websearch: { label: "Websuche", icon: "🌐", category: "web" },
   // GitHub
   github_read_repo: { label: "Repo ansehen", icon: "◈", category: "github" },
   github_create_issue: { label: "Issue anlegen", icon: "◈", category: "github" },
