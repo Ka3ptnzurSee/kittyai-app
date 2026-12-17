@@ -14,7 +14,7 @@ import type { Chat } from "../lib/appTypes";
 import { ChatMessageList, type ChatMessageListProps } from "./ChatMessageList";
 import { Composer, type ComposerProps } from "./Composer";
 import { ThinkingHeader, type ThinkingHeaderProps } from "./ThinkingHeader";
-import { FolderSuggestionBanner, ReadOnlyBanner } from "./ChatBanners";
+import { FolderSuggestionBanner, ReadOnlyBanner, type FolderSuggestionBannerProps } from "./ChatBanners";
 
 export type ChatScreenProps = {
   /** Der offene Chat (Titel/Schreibrecht fuer den Nur-lesbar-Hinweis). */
@@ -24,7 +24,7 @@ export type ChatScreenProps = {
   /** Denk-/Statusblock ueber der Liste. */
   denken: ThinkingHeaderProps;
   /** Ordner-Vorschlag (null = keiner) und der Chat, fuer den er gilt. */
-  folderSuggestion: { chatId: string; folderId: string; name: string } | null;
+  folderSuggestion: FolderSuggestionBannerProps["suggestion"];
   activeChatId: string | null;
   onAcceptFolderSuggestion: (chatId: string, folderId: string) => void;
   onDismissFolderSuggestion: () => void;

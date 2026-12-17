@@ -5,10 +5,9 @@
 // bleibt in App.tsx, hier kommt er als Props herein. Kein Import aus App.tsx,
 // keine eigenen Stile (alles aus styles.ts), Texte und a11y-Angaben unveraendert.
 import { ChatMenuSheet } from "./ChatSheets";
-import { RenameChatModal, FolderModal, AssignFolderSheet } from "./FolderSheets";
+// FolderModalState liegt bei den Dialogen selbst (dort ist die Form definiert).
+import { RenameChatModal, FolderModal, AssignFolderSheet, type FolderModalState } from "./FolderSheets";
 import type { Chat, Folder } from "../lib/appTypes";
-
-export type ChatFolderModal = { mode: "create" | "rename" | "edit"; folderId?: string; parentId?: string | null } | null;
 
 export type ChatModalsProps = {
   /** Chat des offenen Aktions-Menues (lokal oder Server-Huelle) — null = geschlossen. */
@@ -28,7 +27,7 @@ export type ChatModalsProps = {
   onCloseRename: () => void;
   onSaveRename: () => void;
 
-  folderModal: ChatFolderModal;
+  folderModal: FolderModalState;
   folderName: string;
   folderDescription: string;
   onChangeFolderName: (value: string) => void;

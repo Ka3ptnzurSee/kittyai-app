@@ -10,10 +10,6 @@ import {
   Linking,
   Platform,
   SafeAreaView,
-  ScrollView,
-  Share,
-  Text,
-  View,
   useWindowDimensions,
 } from "react-native";
 import * as Speech from "expo-speech";
@@ -57,7 +53,8 @@ import { TOKEN_KEY, CHATS_KEY, FOLDERS_KEY, CWD_KEY, STREAM_STATE_KEY, ENDLOS_PO
 import { detectBase, resolveImageList, resolveAttachments, isEmptyAi, secureGetWithRetry, fmtTokens, fmtUsd } from "./lib/appHelpers";
 // Sprint S8 Runde 3: Chat-Menue, Umbenennen und Ordner-Dialoge als eigene Komponenten
 // (ui/ChatModals.tsx) — der Zustand bleibt hier, dort ist nur die Verdrahtung.
-import { ChatModals, type ChatFolderModal } from "./ui/ChatModals";
+import { ChatModals } from "./ui/ChatModals";
+import type { FolderModalState } from "./ui/FolderSheets";
 import { PluginsTabView, type PluginsTabKey } from "./ui/PluginsTabView";
 import { ChatScreen } from "./ui/ChatScreen";
 import { ChatsTab } from "./ui/ChatsTab";
@@ -199,7 +196,7 @@ export default function App() {
   // Ordner/Projekte
   const [folders, setFolders] = useState<Folder[]>([]);
   const [folderFilter, setFolderFilter] = useState<string | null>(null);
-  const [folderModal, setFolderModal] = useState<ChatFolderModal>(null);
+  const [folderModal, setFolderModal] = useState<FolderModalState>(null);
   const [folderInput, setFolderInput] = useState("");
   const [folderDescInput, setFolderDescInput] = useState("");
   const [assignChatId, setAssignChatId] = useState<string | null>(null);
