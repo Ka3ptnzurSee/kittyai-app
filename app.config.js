@@ -19,10 +19,12 @@ module.exports = (ctx) => {
   // app.json erst hier laden: ein Parsefehler darf nicht schon beim Modul-Import
   // zuschlagen, wenn Expo die fertige Config durchreicht.
   const merged = ctx?.config && Object.keys(ctx.config).length ? ctx.config : require("./app.json").expo;
-  const out = { ...merged };
-  // echtes Deep-Copy: verschachtelte experiments-Schluessel duerfen nicht mit dem
-  // Input-Objekt (bzw. dem require-Cache von app.json) geteilt werden.
-  const experiments = out.experiments ? JSON.parse(JSON.stringify(out.experiments)) : {};
+  if (!merged || typeof merged !== "object") throw new Error("app.config.js: Config fehlt (app.json ohne 'expo'?)");
+  // Vollstaendige Kopie: `{...merged}` teilt ios/android/plugins/extra mit dem
+  // require-Cache von app.json — mutiert Expo sie, ist die Config im selben
+  // Prozess (Web-Export + nativer Resolve) veraendert.
+  const out = typeof structuredClone === "function" ? structuredClone(merged) : JSON.parse(JSON.stringify(merged));
+  const experiments = out.experiments && typeof out.experiments === "object" ? out.experiments : {};
   const baseUrl = (process.env.EXPO_WEB_BASE_URL || "").trim();
   if (baseUrl) experiments.baseUrl = baseUrl;
   else delete experiments.baseUrl;
