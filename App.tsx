@@ -72,6 +72,9 @@ import { ElapsedLabel, CompactionBar, ThinkingBlock } from "./ui/InfoBlocks";
 import { ChatMenuSheet, MoreSheet, ModelSheet } from "./ui/ChatSheets";
 import { RenameChatModal, FolderModal, AssignFolderSheet } from "./ui/FolderSheets";
 import { PairGateModal } from "./ui/PairGate";
+import { ConnectorsPanel, MetaList } from "./ui/PluginsPanel";
+import { TasksPanel } from "./ui/TasksPanel";
+import { FolderBar } from "./ui/FolderBar";
 
 // Fehlerklassifikation & Titelableitung leben jetzt in ./lib (testbar).
 
@@ -2040,23 +2043,6 @@ export default function App() {
   // --- Login-Screen (Remote-Browser) ---------------------------------------
   // Plattformname aus dem Doctor -> Backend-Id des Login-Browsers. Muss zur
   // Liste in login-browser.sh passen (serverseitig dieselbe Allowlist).
-  function loginBackendFor(name: string): string {
-    const n = name.toLowerCase().replace(/[^a-z]/g, "");
-    const map: Record<string, string> = {
-      instagram: "instagram",
-      paypal: "paypal",
-      reddit: "reddit",
-      kleinanzeigen: "kleinanzeigen",
-      linkedin: "linkedin",
-      xiaohongshu: "xiaohongshu",
-      rednote: "xiaohongshu",
-      steam: "steam",
-    };
-    return map[n] || "";
-  }
-
-  // Steuernde Login-Aufrufe muessen das Session-Ticket mitschicken: der Server
-  // prueft Ticket + gleichen Client, damit niemand Fremdes in den Login-Browser tippt.
   function loginHeaders(): Record<string, string> {
     const t = loginSessionState && loginSessionState.ticket;
     return { "Content-Type": "application/json", ...authHeaders(), ...(t ? { "X-Login-Ticket": t } : {}) };
@@ -4912,29 +4898,6 @@ export default function App() {
     );
   }
 
-  function renderTask(task: Task) {
-    const statusInfo: Record<string, { label: string; color: string }> = {
-      pending: { label: "wartet", color: colors.muted },
-      running: { label: "läuft…", color: colors.accent },
-      done: { label: "fertig", color: colors.success },
-      error: { label: "fehler", color: colors.danger },
-    };
-    const s = statusInfo[task.status] || statusInfo.pending;
-    return (
-      <View key={task.id} style={styles.taskCard}>
-        <View style={styles.taskHeader}>
-          <Text style={styles.taskMessage} numberOfLines={2}>{task.message}</Text>
-          <View style={[styles.taskBadge, { backgroundColor: s.color }]}>
-            <Text style={styles.taskBadgeText}>{s.label}</Text>
-          </View>
-        </View>
-        {task.result ? (
-          <Text style={styles.taskResult} numberOfLines={4}>{task.result}</Text>
-        ) : null}
-      </View>
-    );
-  }
-
   const sortedChats = [...chats].sort((a, b) => b.updatedAt - a.updatedAt);
   const folderScoped = folderFilter ? sortedChats.filter((c) => c.folderId === folderFilter) : sortedChats;
   // Server-Verläufe (andere Geräte, WhatsApp, Terminal) hinten dran; in einem Ordner
@@ -5122,202 +5085,6 @@ export default function App() {
           },
         },
       ],
-    );
-  }
-
-  function renderMetaList(list: { id: string; name: string; description?: string; cron?: string }[], title: string) {
-    if (list.length === 0) {
-      return (
-        <View style={styles.empty}>
-          <Text style={styles.emptyTitle}>Keine {title}</Text>
-          <Text style={styles.emptyText}>Auf dem Server sind aktuell keine {title} verfügbar.</Text>
-        </View>
-      );
-    }
-    return (
-      <View style={styles.metaList}>
-        {list.map((m) => (
-          <View key={m.id} style={styles.metaCard}>
-            <Text style={styles.metaName}>{m.name}</Text>
-            {m.description ? <Text style={styles.metaDesc} numberOfLines={3}>{m.description}</Text> : null}
-            {m.cron ? <Text style={styles.metaCron}>{cronLabel(m.cron)}</Text> : null}
-          </View>
-        ))}
-      </View>
-    );
-  }
-
-  // Grün darf nur eins heißen: der Connector hat auf initialize + tools/list geantwortet.
-  function connectorStatusLabel(c: Connector): string {
-    if (c.status === "ok") {
-      const tools = typeof c.tools === "number" ? ` · ${c.tools} Tools` : "";
-      return `verbunden${tools}${c.server ? ` · ${c.server}` : ""}`;
-    }
-    if (c.status === "disabled") return "deaktiviert (mcp.json)";
-    if (c.status === "timeout") return `keine Antwort${c.detail ? `: ${c.detail}` : ""}`;
-    if (c.status === "unknown" || c.status === undefined) return "Status unbekannt";
-    return `nicht verbunden${c.detail ? `: ${c.detail}` : ""}`;
-  }
-
-  function connectorDotColor(c: Connector): string {
-    if (c.status === "ok") return colors.success;
-    if (c.status === "error") return colors.danger;
-    if (c.status === "timeout") return colors.warning;
-    return colors.muted;
-  }
-
-  function platformStatusLabel(p: ConnectedPlatform): string {
-    if (p.status === "ok") return "verbunden";
-    if (p.status === "warning") return "teilweise verbunden";
-    if (p.status === "unknown" || p.status === undefined) return "ungeprüft";
-    return "nicht verbunden";
-  }
-
-  function platformDotColor(p: ConnectedPlatform): string {
-    if (p.status === "ok") return colors.success;
-    if (p.status === "warning") return colors.warning;
-    if (p.status === "unknown" || p.status === undefined) return colors.muted;
-    return colors.danger;
-  }
-
-  function renderConnectors() {
-    return (
-      <View style={styles.connectorsWrap}>
-        <Text style={styles.pluginsHint}>Verbundene Apps & Connectoren. Grün = geprüfter Handshake (initialize + tools/list), nicht bloß ein Eintrag in der Konfiguration.</Text>
-        <Text style={styles.pluginsSectionTitle}>Verbundene Plattformen</Text>
-        {meta.platforms.length === 0 ? (
-          <Text style={styles.pluginsEmpty}>Status wird geladen …</Text>
-        ) : (
-          <View style={styles.metaList}>
-            {meta.platforms.map((p) => {
-              const backend = loginBackendFor(p.name);
-              return (
-                <View key={p.id} style={styles.metaCard}>
-                  <View style={styles.metaCardHeader}>
-                    <Text style={styles.metaName}>{p.name}</Text>
-                    <View style={[styles.metaDot, { backgroundColor: platformDotColor(p) }]} />
-                  </View>
-                  <Text style={styles.metaStatus}>{platformStatusLabel(p)}</Text>
-                  {p.detail ? <Text style={styles.metaDesc} numberOfLines={2}>{p.detail}</Text> : null}
-                  {backend ? (
-                    <Pressable
-                      onPress={() => startLogin(backend, p.name)}
-                      disabled={loginBusy}
-                      style={styles.loginBtn}
-                      accessibilityRole="button"
-                      accessibilityLabel={`${p.name}: im Remote-Browser anmelden`}
-                    >
-                      <Ionicons name="log-in-outline" size={14} color={colors.accent} />
-                      <Text style={styles.loginBtnText}>{p.status === "ok" ? "Neu anmelden" : "Anmelden"}</Text>
-                    </Pressable>
-                  ) : null}
-                </View>
-              );
-            })}
-          </View>
-        )}
-        <Text style={styles.pluginsSectionTitle}>Verfügbare Connectoren</Text>
-        {meta.connectors.length === 0 ? (
-          <Text style={styles.pluginsEmpty}>Keine MCP-Connectoren konfiguriert.</Text>
-        ) : (
-          <View style={styles.metaList}>
-            {meta.connectors.map((c) => (
-              <View key={c.id} style={styles.metaCard}>
-                <View style={styles.metaCardHeader}>
-                  <Text style={styles.metaName}>{c.name}</Text>
-                  <View style={[styles.metaDot, { backgroundColor: connectorDotColor(c) }]} />
-                </View>
-                <Text style={styles.metaStatus}>{connectorStatusLabel(c)}</Text>
-                {c.description ? <Text style={styles.metaDesc} numberOfLines={3}>{c.description}</Text> : null}
-              </View>
-            ))}
-          </View>
-        )}
-        <Text style={styles.pluginsSectionTitle}>Eigene Connectors</Text>
-        {connectorsList.length === 0 ? (
-          <Text style={styles.pluginsEmpty}>Noch keine eigenen Connectors.</Text>
-        ) : (
-          <View style={styles.metaList}>
-            {connectorsList.map((c) => (
-              <View key={c.id} style={styles.metaCard}>
-                <View style={styles.metaCardHeader}>
-                  <Text style={styles.metaName}>{c.name}</Text>
-                  <Pressable onPress={() => deleteConnector(c.id)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Connector löschen">
-                    <Ionicons name="close" size={14} color={colors.danger} />
-                  </Pressable>
-                </View>
-                {c.agent ? <Text style={styles.metaAgent}>Agent: {c.agent}</Text> : null}
-                {c.description ? <Text style={styles.metaDesc} numberOfLines={3}>{c.description}</Text> : null}
-              </View>
-            ))}
-          </View>
-        )}
-        <View style={styles.connectorForm}>
-          <Text style={styles.pluginsSectionTitle}>Neuen Connector anlegen</Text>
-          <TextInput
-            style={styles.schedMessageInput}
-            value={connectorForm.name}
-            onChangeText={(t) => setConnectorForm((f) => ({ ...f, name: t }))}
-            placeholder="Name (z. B. „Instagram-Connector“)"
-            placeholderTextColor={colors.muted}
-          />
-          <TextInput
-            style={styles.schedMessageInput}
-            value={connectorForm.agent}
-            onChangeText={(t) => setConnectorForm((f) => ({ ...f, agent: t }))}
-            placeholder="Spezialisierter Agent (z. B. „instagram“)"
-            placeholderTextColor={colors.muted}
-            autoCapitalize="none"
-            autoCorrect={false}
-          />
-          <TextInput
-            style={styles.schedMessageInput}
-            value={connectorForm.description}
-            onChangeText={(t) => setConnectorForm((f) => ({ ...f, description: t }))}
-            placeholder="Beschreibung (optional)"
-            placeholderTextColor={colors.muted}
-            multiline
-          />
-          <Pressable onPress={addConnector} disabled={!connectorForm.name.trim()} style={[styles.schedAddBtn, !connectorForm.name.trim() && styles.sendBtnDisabled]} accessibilityRole="button" accessibilityLabel="Connector anlegen">
-            <View style={styles.chipRow}>
-              <Ionicons name="add" size={15} color="#fff" />
-              <Text style={styles.schedAddText}>Connector anlegen</Text>
-            </View>
-          </Pressable>
-        </View>
-      </View>
-    );
-  }
-
-  function renderFolders() {
-    if (folders.length === 0) {
-      return (
-        <View style={styles.foldersBar}>
-          <Pressable onPress={() => openFolderModal("create")} style={styles.folderChip} accessibilityRole="button" accessibilityLabel="Neuer Ordner">
-            <Ionicons name="folder-open-outline" size={14} color={colors.accent} />
-            <Text style={styles.folderChipText}>Ordner anlegen</Text>
-          </Pressable>
-        </View>
-      );
-    }
-    const ordered = [...folders].sort((a, b) => a.order - b.order);
-    return (
-      <View style={styles.foldersBar}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.foldersBarContent}>
-          <Pressable onPress={() => setFolderFilter(null)} style={[styles.folderChip, folderFilter === null && styles.folderChipActive]} accessibilityRole="button" accessibilityLabel="Ordner-Filter aufheben">
-            <Text style={[styles.folderChipText, folderFilter === null && styles.folderChipTextActive]}>Alle</Text>
-          </Pressable>
-          {ordered.map((f) => (
-            <Pressable key={f.id} onPress={() => setFolderFilter(folderFilter === f.id ? null : f.id)} onLongPress={() => openFolderModal("edit", f.id)} style={[styles.folderChip, folderFilter === f.id && styles.folderChipActive]} accessibilityRole="button" accessibilityLabel={`Ordner ${f.name}`} accessibilityState={{ selected: folderFilter === f.id }}>
-              <Text style={[styles.folderChipText, folderFilter === f.id && styles.folderChipTextActive]}>{f.parentId ? "↳ " : ""}{f.name}</Text>
-            </Pressable>
-          ))}
-          <Pressable onPress={() => openFolderModal("create")} style={styles.folderChip} accessibilityRole="button" accessibilityLabel="Neu">
-            <Ionicons name="add" size={14} color={colors.accent} />
-            <Text style={styles.folderChipText}>Ordner</Text>
-          </Pressable>
-        </ScrollView>
-      </View>
     );
   }
 
@@ -5761,7 +5528,12 @@ export default function App() {
                   : `${orderedChats.length} Treffer${serverSuchTreffer.length ? " · inkl. Server-Verläufe" : ""}`}
               </Text>
             ) : null}
-            {renderFolders()}
+            <FolderBar
+              folders={folders}
+              folderFilter={folderFilter}
+              onSelect={(id) => setFolderFilter(id)}
+              onOpenFolderModal={(mode, folderId) => openFolderModal(mode, folderId)}
+            />
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.srcFilterScroll} contentContainerStyle={styles.srcFilterRow}>
               {([["all", "Alle"], ["app", "Gerät"], ["server", "Server"], ["whatsapp", "WhatsApp"], ["terminal", "Terminal"]] as const).map(([k, label]) => (
                 <Pressable key={k} onPress={() => { filterPickedRef.current = true; setChatFilter(k as ChatFilter); }} style={[styles.srcFilterChip, chatFilter === k && styles.srcFilterChipActive]} hitSlop={4} accessibilityRole="tab" accessibilityLabel={`${label} (${sourceCounts[k]} Chats)`} accessibilityState={{ selected: chatFilter === k }}>
@@ -5971,130 +5743,42 @@ export default function App() {
             ))}
           </View>
           {pluginsTab === "tasks" ? (
-          <>
-          <View style={styles.taskInputBar}>
-            <TextInput
-              style={styles.input}
-              value={taskInput}
-              onChangeText={setTaskInput}
-              placeholder="Langzeit-Aufgabe an KittyAI …"
-              placeholderTextColor={colors.muted}
-              multiline
-            />
-            <Pressable onPress={addTask} disabled={!taskInput.trim()} style={[styles.sendBtn, !taskInput.trim() && styles.sendBtnDisabled]} accessibilityRole="button" accessibilityLabel="Aufgabe hinzufügen">
-              <Ionicons name="arrow-up" size={20} color="#ffffff" />
-            </Pressable>
-          </View>
-
-          <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
-            <Text style={styles.taskHint}>
-              Aufgaben laufen im Hintergrund auf dem Server. Du bekommst eine Push-Nachricht, wenn eine fertig ist.
-            </Text>
-            {taskList.length === 0 ? (
-              <View style={styles.empty}>
-                <Text style={styles.emptyTitle}>Noch keine Aufgaben</Text>
-              </View>
-            ) : (
-              taskList.map(renderTask)
-            )}
-
-            <View style={styles.schedSection}>
-              <Text style={styles.schedHeader}>Routinen (wiederkehrend)</Text>
-              <TextInput
-                style={styles.schedMessageInput}
-                value={schedInput}
-                onChangeText={setSchedInput}
-                placeholder="Routine, z. B. „Fasse jeden Morgen meine Termine zusammen“"
-                placeholderTextColor={colors.muted}
-                multiline
-              />
-              <View style={styles.schedPresets}>
-                {SCHEDULE_PRESETS.map((p) => (
-                  <Pressable
-                    key={p.id}
-                    onPress={() => setSchedPreset(p.id)}
-                    style={[styles.schedChip, schedPreset === p.id && styles.schedChipActive]}
-                   accessibilityRole="button" accessibilityLabel={p.label} accessibilityState={{ selected: schedPreset === p.id }}>
-                    <Text style={[styles.schedChipText, schedPreset === p.id && styles.schedChipTextActive]}>{p.label}</Text>
-                  </Pressable>
-                ))}
-              </View>
-              {schedPreset !== "hourly" && schedPreset !== "custom" ? (
-                <View style={styles.schedRow}>
-                  <Text style={styles.schedLabel}>Uhrzeit</Text>
-                  <TextInput
-                    style={styles.schedField}
-                    value={schedTime}
-                    onChangeText={setSchedTime}
-                    placeholder="09:00"
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                  />
-                  {schedPreset === "weekly" ? (
-                    <View style={styles.schedDays}>
-                      {WEEKDAYS_DE.map((d, i) => (
-                        <Pressable
-                          key={d} accessibilityRole="button" accessibilityLabel={`Wochentag ${d}`} accessibilityState={{ selected: schedDay === i }}
-                          onPress={() => setSchedDay(i)}
-                          style={[styles.dayChip, schedDay === i && styles.dayChipActive]}
-                        >
-                          <Text style={[styles.dayChipText, schedDay === i && styles.dayChipTextActive]}>{d}</Text>
-                        </Pressable>
-                      ))}
-                    </View>
-                  ) : null}
-                  {schedPreset === "monthly" ? (
-                    <TextInput
-                      style={styles.schedField}
-                      value={schedDom}
-                      onChangeText={setSchedDom}
-                      placeholder="Tag"
-                      keyboardType="number-pad"
-                    />
-                  ) : null}
-                </View>
-              ) : null}
-              {schedPreset === "custom" ? (
-                <TextInput
-                  style={styles.schedField}
-                  value={schedCustomCron}
-                  onChangeText={setSchedCustomCron}
-                  placeholder="Cron: Minute Stunde Tag Monat Wochentag (z. B. 30 7 * * *)"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                />
-              ) : null}
-              <Pressable
-                onPress={addSchedule}
-                disabled={!schedInput.trim()}
-                style={[styles.schedAddBtn, !schedInput.trim() && styles.sendBtnDisabled]}
-               accessibilityRole="button" accessibilityLabel="Zeitplan">
-                <View style={styles.chipRow}>
-                  <Ionicons name="time-outline" size={15} color="#fff" />
-                  <Text style={styles.schedAddText}>Routine anlegen</Text>
-                </View>
-              </Pressable>
-              {scheduleList.length > 0 ? (
-                <View style={styles.schedList}>
-                  {scheduleList.map((s) => (
-                    <View key={s.id} style={styles.schedCard}>
-                      <View style={styles.schedCardText}>
-                        <Text style={styles.schedCardLabel}>{cronLabel(s.cron)}</Text>
-                        <Text style={styles.schedCardMsg} numberOfLines={2}>{s.message}</Text>
-                      </View>
-                      <Pressable onPress={() => deleteSchedule(s.id)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Zeitplan löschen">
-                        <Ionicons name="close" size={14} color={colors.danger} />
-                      </Pressable>
-                    </View>
-                  ))}
-                </View>
-              ) : null}
-            </View>
-          </ScrollView>
-          </>
+          <TasksPanel
+            taskInput={taskInput}
+            onChangeTaskInput={setTaskInput}
+            taskList={taskList}
+            onAddTask={() => { void addTask(); }}
+            schedInput={schedInput}
+            onChangeSchedInput={setSchedInput}
+            schedPreset={schedPreset}
+            onChangeSchedPreset={setSchedPreset}
+            schedTime={schedTime}
+            onChangeSchedTime={setSchedTime}
+            schedDay={schedDay}
+            onChangeSchedDay={setSchedDay}
+            schedDom={schedDom}
+            onChangeSchedDom={setSchedDom}
+            schedCustomCron={schedCustomCron}
+            onChangeSchedCustomCron={setSchedCustomCron}
+            scheduleList={scheduleList}
+            onAddSchedule={() => { void addSchedule(); }}
+            onDeleteSchedule={(id) => { void deleteSchedule(id); }}
+          />
           ) : (
           <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
-            {pluginsTab === "connectors" ? renderConnectors() : pluginsTab === "skills" ? renderMetaList(meta.skills, "Skills") : pluginsTab === "agents" ? renderMetaList(meta.agents, "Agenten") : renderMetaList(meta.workflows, "Workflows")}
+            {pluginsTab === "connectors" ? (
+              <ConnectorsPanel
+                platforms={meta.platforms}
+                mcpConnectors={meta.connectors}
+                eigeneConnectors={connectorsList}
+                form={connectorForm}
+                onChangeForm={(patch) => setConnectorForm((f) => ({ ...f, ...patch }))}
+                loginBusy={loginBusy}
+                onLogin={(backend, name) => { void startLogin(backend, name); }}
+                onDeleteConnector={(id) => { void deleteConnector(id); }}
+                onAddConnector={() => { void addConnector(); }}
+              />
+            ) : pluginsTab === "skills" ? <MetaList list={meta.skills} title="Skills" /> : pluginsTab === "agents" ? <MetaList list={meta.agents} title="Agenten" /> : <MetaList list={meta.workflows} title="Workflows" />}
           </ScrollView>
           )}
         </>

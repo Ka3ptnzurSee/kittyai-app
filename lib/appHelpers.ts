@@ -90,3 +90,19 @@ export function fmtUsd(n: number | undefined | null): string {
   const s = Math.abs(v) < 0.1 ? v.toFixed(3) : v.toFixed(2);
   return s.replace(".", ",") + " $";
 }
+
+/** Login-Backend-Schluessel fuer den Remote-Browser (leer = kein Login noetig). */
+export function loginBackendFor(name: string): string {
+  const n = name.toLowerCase().replace(/[^a-z]/g, "");
+  const map: Record<string, string> = {
+    instagram: "instagram",
+    paypal: "paypal",
+    reddit: "reddit",
+    kleinanzeigen: "kleinanzeigen",
+    linkedin: "linkedin",
+    xiaohongshu: "xiaohongshu",
+    rednote: "xiaohongshu",
+    steam: "steam",
+  };
+  return map[n] || "";
+}
