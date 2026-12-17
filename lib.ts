@@ -121,6 +121,59 @@ export function stripDilFences(text: string): string {
   return String(text ?? "").replace(/```dil\b[^\n]*\n?([\s\S]*?)```/g, "");
 }
 
+// ── Code-Fences für den Markdown-/Math-Parser ─────────────────────────────
+/** Ein Code-Block im Text: [start, end) in Zeichen des Originaltexts. */
+export type CodeFenceSpan = { start: number; end: number };
+
+/**
+ * Findet ALLE Code-Fences (```…``` und ~~~…~~~), auch den UNTERMINIERTEN am Ende.
+ *
+ * Ein unterminierter Fence (ungerade Anzahl Markierungen, typisch bei einer
+ * abgebrochenen Antwort) reicht bis zum Textende — genau so rendert markdown-it
+ * ihn (CommonMark: „fence unclosed → bis Dokumentende"). Ohne diesen Fall hat die
+ * App den Resttext zerlegt: die Markierung blieb unmaskiert, `$…$` darin wurde
+ * als Formel erkannt und der Code landete als Prosa / MathView auf dem Schirm
+ * (gemessen 18.12.2026: `` ```bash / echo $PWD `` → Stueck1 = 1 Fence, Stueck2 =
+ * 3 Absaetze).
+ */
+export function codeFenceSpans(text: string): CodeFenceSpan[] {
+  const s = String(text ?? "");
+  const spans: CodeFenceSpan[] = [];
+  // Geschlossene Fences: gleiche Markierung oeffnen und schliessen (``` oder ~~~).
+  const geschlossen = /(```|~~~)[\s\S]*?\1/g;
+  let m: RegExpExecArray | null;
+  let zuletzt = 0;
+  while ((m = geschlossen.exec(s)) !== null) {
+    spans.push({ start: m.index, end: m.index + m[0].length });
+    zuletzt = geschlossen.lastIndex;
+  }
+  // Rest nach dem letzten geschlossenen Fence: gibt es dort noch eine Markierung,
+  // ist sie offen und laeuft bis zum Textende.
+  const rest = s.slice(zuletzt);
+  const offen = rest.search(/```|~~~/);
+  if (offen >= 0) spans.push({ start: zuletzt + offen, end: s.length });
+  return spans;
+}
+
+/**
+ * Code-Fences durch Platzhalter ersetzen, damit `$…$`/`$$…$$` INNERHALB eines
+ * Code-Blocks nicht als Formel gilt; restore() setzt sie zurück.
+ */
+export function maskFencedBlocks(text: string): { masked: string; restore: (s: string) => string } {
+  const s = String(text ?? "");
+  const fences: string[] = [];
+  let masked = "";
+  let pos = 0;
+  for (const sp of codeFenceSpans(s)) {
+    masked += s.slice(pos, sp.start) + `\u0000FENCE${fences.length}\u0000`;
+    fences.push(s.slice(sp.start, sp.end));
+    pos = sp.end;
+  }
+  masked += s.slice(pos);
+  const restore = (x: string) => x.replace(/\u0000FENCE(\d+)\u0000/g, (_m, idx) => fences[Number(idx)] ?? "");
+  return { masked, restore };
+}
+
 /**
  * Leere KI-Nachricht = „weißer Balken": kein sichtbarer Text (DIL-Fences zählen
  * NICHT — sie werden als Widget separat gerendert), keine Widgets, keine Bilder,
