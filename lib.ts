@@ -1872,6 +1872,7 @@ export type KittySettings = {
   thinkingEffort: "low" | "high" | "max";
   ttsSpeed: number; // 0.5 .. 2.0
   showTimestamps: boolean;
+  answerStyle: "short" | "normal" | "detailed";
 };
 
 /** Alle Schluessel mit Vorgabe (Server-Defaults aus routes/settings.js). */
@@ -1905,6 +1906,7 @@ export function normalizeSettings(raw: any): KittySettings | null {
     thinkingEffort: raw.thinkingEffort === "low" || raw.thinkingEffort === "max" ? raw.thinkingEffort : "high",
     ttsSpeed,
     showTimestamps: bool(raw.showTimestamps, true),
+    answerStyle: raw.answerStyle === "short" || raw.answerStyle === "detailed" ? raw.answerStyle : "normal",
   };
 }
 
@@ -1932,7 +1934,7 @@ export function overlayLocalSettings(
   // Nur die Anzeige-Schluessel duerfen lokal nachgefuehrt werden — Server-Werte
   // (Sprache, Stimme, Gedaechtnis) bleiben Sache des Servers.
   const erlaubt: (keyof KittySettings)[] = [
-    "fontSize", "haptics", "sendOnEnter", "showSources", "thinkingEffort", "ttsSpeed", "showTimestamps",
+    "fontSize", "haptics", "sendOnEnter", "showSources", "thinkingEffort", "ttsSpeed", "showTimestamps", "answerStyle",
   ];
   const geprueft = normalizeSettings(local);
   if (!geprueft) return { settings: base, lokal };

@@ -52,6 +52,11 @@ const EFFORTS: { key: KittySettings["thinkingEffort"]; label: string }[] = [
   { key: "high", label: "high" },
   { key: "max", label: "max" },
 ];
+const STYLES: { key: KittySettings["answerStyle"]; label: string }[] = [
+  { key: "short", label: "Kurz" },
+  { key: "normal", label: "Standard" },
+  { key: "detailed", label: "Ausführlich" },
+];
 const SPEEDS = [0.75, 1, 1.25, 1.5];
 
 export function SettingsSheet({
@@ -250,6 +255,7 @@ export function SettingsSheet({
                   </View>
                 </View>
                 {chipRow(EFFORTS, settings.thinkingEffort, (v) => void patch({ thinkingEffort: v }), "Denkstufe")}
+                {chipRow(STYLES, settings.answerStyle, (v) => void patch({ answerStyle: v }), "Antwortlänge")}
                 <View style={styles.settingRow}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.settingLabel}>Sprechtempo</Text>
