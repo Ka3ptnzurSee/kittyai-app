@@ -10,6 +10,8 @@ import { SettingsSheet } from "./SettingsSheet";
 
 /** Denkstufen-Text kommt aus App.tsx, die Stufe selbst ist ein Einstellungswert. */
 type Denkstufe = KittySettings["thinkingEffort"];
+/** Antwortlaenge (kurz/Standard/ausfuehrlich) — ebenfalls ein Einstellungswert. */
+type AntwortStil = KittySettings["answerStyle"];
 
 export type ShellModalsProps = {
   // Einstellungen (Anzeige, Schrift, Haptik, TTS …)
@@ -35,6 +37,13 @@ export type ShellModalsProps = {
   thinkingEffort: Denkstufe;
   efforts: readonly (readonly [Denkstufe, string])[];
   onSetThinkingEffort: (stufe: Denkstufe) => void;
+  /** Antwortlaenge im "…"-Menue (S12): PATCH /api/settings { answerStyle }. */
+  answerStyle: AntwortStil;
+  answerStyles: readonly (readonly [AntwortStil, string])[];
+  onSetAnswerStyle: (stil: AntwortStil) => void;
+  /** Gedaechtnis-Schalter im "…"-Menue (S12): PATCH /api/settings { memoryEnabled }. */
+  memoryEnabled: boolean;
+  onToggleMemory: () => void;
   onRefreshUsage: () => void;
   /** Fertig formatierte Verbrauchszeile (Text entsteht in App.tsx). */
   verbrauchsZeile: string;
@@ -70,6 +79,11 @@ export function ShellModals({
   thinkingEffort,
   efforts,
   onSetThinkingEffort,
+  answerStyle,
+  answerStyles,
+  onSetAnswerStyle,
+  memoryEnabled,
+  onToggleMemory,
   onRefreshUsage,
   verbrauchsZeile,
   onHandoff,
@@ -106,6 +120,11 @@ export function ShellModals({
         thinkingEffort={thinkingEffort}
         efforts={efforts}
         onSetThinkingEffort={onSetThinkingEffort}
+        answerStyle={answerStyle}
+        answerStyles={answerStyles}
+        onSetAnswerStyle={onSetAnswerStyle}
+        memoryEnabled={memoryEnabled}
+        onToggleMemory={onToggleMemory}
         onRefreshUsage={onRefreshUsage}
         verbrauchsZeile={verbrauchsZeile}
         onHandoff={onHandoff}

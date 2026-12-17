@@ -5271,6 +5271,12 @@ export default function App() {
         thinkingEffort={uiSettings.thinkingEffort}
         efforts={[["low", "kurz"], ["high", "normal"], ["max", "ausführlich"]] as const}
         onSetThinkingEffort={(stufe) => speichereEinstellung({ thinkingEffort: stufe })}
+        // S12: Antwortlaenge + Gedaechtnis direkt im "…"-Menue (PATCH /api/settings).
+        answerStyle={uiSettings.answerStyle}
+        answerStyles={[["short", "Kurz"], ["normal", "Standard"], ["detailed", "Ausführlich"]] as const}
+        onSetAnswerStyle={(stil) => speichereEinstellung({ answerStyle: stil })}
+        memoryEnabled={uiSettings.memoryEnabled}
+        onToggleMemory={() => speichereEinstellung({ memoryEnabled: !uiSettings.memoryEnabled })}
         onRefreshUsage={() => { void refreshUsage(activeChatId, true); }}
         verbrauchsZeile={verbrauchsZeile}
         onHandoff={() => { void handoffToNewChat(); }}

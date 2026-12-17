@@ -175,6 +175,27 @@ export function maskFencedBlocks(text: string): { masked: string; restore: (s: s
 }
 
 /**
+ * Tool-Namen eines Connectors (S12) aus der Server-Antwort ziehen.
+ * Der Server liefert sie optional als `toolNames`; fremder/kaputter Inhalt darf die
+ * Liste nicht sprengen → nur nicht-leere Strings, entdoppelt, hart auf `max` begrenzt.
+ */
+export function connectorToolNames(raw: unknown, max = 60): string[] {
+  if (!Array.isArray(raw)) return [];
+  const grenze = Math.max(1, Math.min(200, Math.floor(Number(max)) || 60));
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const name = item.trim().slice(0, 80);
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    out.push(name);
+    if (out.length >= grenze) break;
+  }
+  return out;
+}
+
+/**
  * Leere KI-Nachricht = „weißer Balken": kein sichtbarer Text (DIL-Fences zählen
  * NICHT — sie werden als Widget separat gerendert), keine Widgets, keine Bilder,
  * kein Fehler, keine Werkzeug-/Freigabe-Karten. Genau dieselbe Regel nutzen

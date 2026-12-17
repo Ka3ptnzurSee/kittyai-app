@@ -38,7 +38,7 @@ export type Chat = {
 };
 
 export type Folder = { id: string; name: string; description: string; parentId: string | null; order: number };
-export type Connector = { id: string; name: string; agent: string; description: string; createdAt?: string; enabled?: boolean; command?: string; status?: "ok" | "error" | "timeout" | "unknown" | "disabled"; detail?: string; tools?: number; server?: string; checkedAt?: number };
+export type Connector = { id: string; name: string; agent: string; description: string; createdAt?: string; enabled?: boolean; command?: string; status?: "ok" | "error" | "timeout" | "unknown" | "disabled"; detail?: string; tools?: number; /** Tool-Namen aus tools/list (S12) — der Server liefert sie, wenn er sie kennt. */ toolNames?: string[]; server?: string; checkedAt?: number };
 export type ConnectedPlatform = { id: string; name: string; status: "ok" | "error" | "warning" | "unknown"; detail: string };
 export type SkillMeta = { id: string; name: string; description: string };
 export type AgentMeta = { id: string; name: string; description: string };

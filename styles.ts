@@ -427,6 +427,10 @@ export const styles = StyleSheet.create({
   },
   loginBtnText: { fontSize: 12, fontWeight: "700", color: colors.accent },
   metaDot: { width: 9, height: 9, borderRadius: 5 },
+  // S12: Werkzeugnamen je Connector — gedrungene Chips unter der Statuszeile.
+  toolChips: { flexDirection: "row", flexWrap: "wrap", gap: 4, marginTop: 4 },
+  toolChip: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, backgroundColor: colors.surface2 },
+  toolChipText: { fontSize: 11, color: colors.muted },
   // Modell-Menü
   modelMenuContent: { paddingBottom: 6 },
   modelGroupTitle: { fontSize: 11, fontWeight: "700", letterSpacing: 0.6, color: colors.muted, textTransform: "uppercase", marginTop: 10, marginBottom: 2, paddingHorizontal: 6 },

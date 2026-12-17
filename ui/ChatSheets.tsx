@@ -83,6 +83,8 @@ export function ChatMenuSheet({
 }
 
 type Denkstufe = "low" | "high" | "max";
+/** Antwortlaenge aus den Einstellungen (S12): kurz / Standard / ausfuehrlich. */
+type AntwortStil = "short" | "normal" | "detailed";
 
 /**
  * S7: „…“-Menü der Kopfzeile — bündelt die früheren Kopfzeilen-Knöpfe wie bei ChatGPT
@@ -100,6 +102,11 @@ export function MoreSheet({
   thinkingEffort,
   efforts,
   onSetThinkingEffort,
+  answerStyle,
+  answerStyles,
+  onSetAnswerStyle,
+  memoryEnabled,
+  onToggleMemory,
   onRefreshUsage,
   verbrauchsZeile,
   onHandoff,
@@ -118,6 +125,14 @@ export function MoreSheet({
   /** Zeilen der Denkstufe (low/high/max) — Text kommt aus App.tsx, hier nur die Darstellung. */
   efforts: readonly (readonly [Denkstufe, string])[];
   onSetThinkingEffort: (stufe: Denkstufe) => void;
+  /** Antwortlaenge (S12): kurz/Standard/ausfuehrlich; PATCH /api/settings { answerStyle }. */
+  answerStyle: AntwortStil;
+  /** Zeilen der Antwortlaenge (Text kommt aus App.tsx, hier nur die Darstellung). */
+  answerStyles: readonly (readonly [AntwortStil, string])[];
+  onSetAnswerStyle: (stil: AntwortStil) => void;
+  /** Gedaechtnis-Schalter (S12): PATCH /api/settings { memoryEnabled }. */
+  memoryEnabled: boolean;
+  onToggleMemory: () => void;
   onRefreshUsage: () => void;
   verbrauchsZeile: string;
   onHandoff: () => void;
@@ -169,6 +184,32 @@ export function MoreSheet({
               <Text style={styles.moreRowText}>{`Denkstufe: ${stufe} (${text})`}</Text>
             </Pressable>
           ))}
+          {/* Antwortlaenge (S12): kurz/Standard/ausfuehrlich aus uiSettings.answerStyle.
+              PATCH /api/settings { answerStyle }; wirkt ab dem naechsten Turn im Prompt. */}
+          {answerStyles.map(([stil, text]) => (
+            <Pressable
+              key={stil}
+              style={styles.moreRow}
+              onPress={() => { onClose(); onSetAnswerStyle(stil); }}
+              accessibilityRole="button"
+              accessibilityLabel={`Antwortlänge ${text}`}
+              accessibilityState={{ selected: answerStyle === stil }}
+            >
+              <Ionicons name={answerStyle === stil ? "radio-button-on" : "radio-button-off"} size={18} color={answerStyle === stil ? colors.accent : colors.muted} />
+              <Text style={styles.moreRowText}>{`Antwortlänge: ${text}`}</Text>
+            </Pressable>
+          ))}
+          {/* Gedaechtnis an/aus (S12): PATCH /api/settings { memoryEnabled }. */}
+          <Pressable
+            style={styles.moreRow}
+            onPress={() => { onClose(); onToggleMemory(); }}
+            accessibilityRole="button"
+            accessibilityLabel={memoryEnabled ? "Gedächtnis ausschalten" : "Gedächtnis einschalten"}
+            accessibilityState={{ checked: memoryEnabled }}
+          >
+            <Ionicons name={memoryEnabled ? "radio-button-on" : "radio-button-off"} size={18} color={memoryEnabled ? colors.accent : colors.muted} />
+            <Text style={styles.moreRowText}>Gedächtnis: {memoryEnabled ? "an" : "aus"}</Text>
+          </Pressable>
           <Pressable style={styles.moreRow} onPress={() => { onClose(); onRefreshUsage(); }} accessibilityRole="button" accessibilityLabel="Verbrauch aktualisieren">
             <Ionicons name="refresh-outline" size={18} color={colors.text} />
             <Text style={styles.moreRowText}>Verbrauch aktualisieren</Text>

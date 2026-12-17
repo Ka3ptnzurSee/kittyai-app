@@ -240,8 +240,8 @@ export function MessageBubble({
     ? styles.userText
     : [styles.userText, { fontSize: Math.round(15 * fontScale), lineHeight: Math.round(22 * fontScale) }];
   // Sprint S12: kein Einklappen mehr — die Blase zeigt IMMER den ganzen Text
-  // (auch 30k Zeichen). Der frühere Höhen-Wächter (tooBig/„Volle Antwort
-  // anzeigen") ist entfallen; er hat lange Antworten unlesbar geschnitten.
+  // (auch 30k Zeichen). Der frühere Höhen-Wächter samt Aufklapp-Knopf ist
+  // entfallen; er hat lange Antworten unlesbar geschnitten.
   const activity = !isUser ? item.activity || [] : [];
   // Kopieren/Teilen: iOS-Textauswahl ist bei uns nur absatzweise möglich, weil
   // Markdown jeden Absatz als eigenes <Text selectable> rendert — eine ganze

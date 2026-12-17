@@ -4,7 +4,7 @@
 import { Text, TextInput, View } from "react-native";
 import { Ionicons } from "../icons";
 import { Pressable } from "../components";
-import { cronLabel } from "../lib";
+import { cronLabel, connectorToolNames } from "../lib";
 import { loginBackendFor } from "../lib/appHelpers";
 import { colors } from "../theme";
 import { styles } from "../styles";
@@ -130,16 +130,30 @@ export function ConnectorsPanel({
         <Text style={styles.pluginsEmpty}>Keine MCP-Connectoren konfiguriert.</Text>
       ) : (
         <View style={styles.metaList}>
-          {mcpConnectors.map((c) => (
-            <View key={c.id} style={styles.metaCard}>
-              <View style={styles.metaCardHeader}>
-                <Text style={styles.metaName}>{c.name}</Text>
-                <View style={[styles.metaDot, { backgroundColor: connectorDotColor(c) }]} />
+          {mcpConnectors.map((c) => {
+            // S12: Werkzeugnamen nur zeigen, wenn der Server sie liefert (tools/list).
+            // Sonst bleibt es bei der Anzahl aus connectorStatusLabel ("· 3 Tools").
+            const toolNames = connectorToolNames(c.toolNames);
+            return (
+              <View key={c.id} style={styles.metaCard}>
+                <View style={styles.metaCardHeader}>
+                  <Text style={styles.metaName}>{c.name}</Text>
+                  <View style={[styles.metaDot, { backgroundColor: connectorDotColor(c) }]} />
+                </View>
+                <Text style={styles.metaStatus}>{connectorStatusLabel(c)}</Text>
+                {c.description ? <Text style={styles.metaDesc} numberOfLines={3}>{c.description}</Text> : null}
+                {toolNames.length > 0 ? (
+                  <View style={styles.toolChips}>
+                    {toolNames.map((n) => (
+                      <View key={n} style={styles.toolChip}>
+                        <Text style={styles.toolChipText} numberOfLines={1}>{n}</Text>
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
               </View>
-              <Text style={styles.metaStatus}>{connectorStatusLabel(c)}</Text>
-              {c.description ? <Text style={styles.metaDesc} numberOfLines={3}>{c.description}</Text> : null}
-            </View>
-          ))}
+            );
+          })}
         </View>
       )}
       <Text style={styles.pluginsSectionTitle}>Eigene Connectors</Text>
