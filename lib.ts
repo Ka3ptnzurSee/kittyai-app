@@ -1993,3 +1993,45 @@ export function sourceDomain(url: string): string {
   return m[1].replace(/^www\./i, "").toLowerCase().slice(0, 60);
 }
 
+
+/**
+ * Wie viele user-Nachrichten stehen VOR der bearbeiteten Nachricht?
+ * Grundlage fuer POST /api/chat/truncate { keepUserTurns } (Sprint v04-rest).
+ *
+ * Wird gebraucht, wenn der lokale Verlauf nicht vollstaendig ist (fremder Chat
+ * auf 300 Nachrichten gekuerzt, verdichteter Verlauf): dann zaehlt die App in der
+ * Server-Session. Zuordnung:
+ *   1. ueber die Nachrichten-id (eindeutig),
+ *   2. sonst ueber den Text — und zwar die LETZTE Fundstelle.
+ * Warum die letzte: frisch gesendete Nachrichten haben lokal ids wie `u…`, die es
+ * serverseitig nicht gibt, der Text-Weg ist also der Normalfall. Bei doppeltem
+ * Text („weiter“) liefert die erste Fundstelle einen zu KLEINEN Wert — der Server
+ * wuerde dann zu viel loeschen (irreversibel). Die letzte Fundstelle ergibt im
+ * Zweifel einen zu GROSSEN Wert: es bleibt Verlauf stehen, nichts geht verloren.
+ * Nicht zuordenbar (leerer Text, kein Treffer) → null, dann wird nicht geschnitten.
+ */
+export function keepUserTurnsBefore(
+  messages: { id?: unknown; role?: unknown; text?: unknown }[] | null | undefined,
+  msgId: string,
+  text: string,
+): number | null {
+  if (!Array.isArray(messages) || messages.length === 0) return null;
+  const id = String(msgId || "");
+  let pos = id ? messages.findIndex((m) => m && String(m.id ?? "") === id) : -1;
+  if (pos < 0) {
+    const gesucht = String(text || "").replace(/\s+/g, " ").trim();
+    if (!gesucht) return null;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (!m || m.role !== "user") continue;
+      if (String(m.text ?? "").replace(/\s+/g, " ").trim() === gesucht) {
+        pos = i; // letzte Fundstelle: lieber zu viel behalten als zu viel loeschen
+        break;
+      }
+    }
+  }
+  if (pos < 0) return null;
+  let n = 0;
+  for (let i = 0; i < pos; i++) if (messages[i]?.role === "user") n++;
+  return n;
+}

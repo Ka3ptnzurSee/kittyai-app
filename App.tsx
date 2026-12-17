@@ -51,7 +51,7 @@ import LoginScreen from "./LoginScreen";
 import { preloadFonts } from "./fonts";
 import { perfAdd, perfEnd, perfStart, takePerfSamples, moduleStartedAt } from "./perf";
 import { ScrollPilot } from "./scrollPilot";
-import { Utf8Decoder, SseParser, argSummary, breakLongLines, breakUnbreakable, relativeTime, uid, cronLabel, presetCron, WEEKDAYS_DE, toolMeta, applyPermission, classifyError, isRetryable, deriveTitle, absoluteImageUri, setImageBaseUrl, tooTall, normalizeBlankRuns, stripDilFences, isBlankAiMessage, compactChatsForStorage, preferServerAttachments, shouldResumeLive, mergeServerTail, longestTurnText, turnTextOfLastTurn, collapseTurnBubbles, INCOMPLETE_TURN_HINT, TURN_SEGMENT_SEP, sanitizeLoadedMessages, stripErrorFlags, filterChatsBySource, chatSourceCounts, modelSections, modelSheetMaxHeight, type ModelOption, MAX_BUBBLE_PT, BUBBLE_PREVIEW_PT, COLLAPSED_HINT, shouldCollapseBubble, healTruncatedMessages, createOpenedRegistry, isRestartErrorKind, isRestartErrorText, RESTART_RELOAD_DELAYS_MS, type ChatSourceFilter, type CronPreset, type PermissionRequest, mergeServerChats, naechsteRemoteListe, remoteCachePayload, saubererChatTitel, saubereVorschau, saubererServerKey, istBreitLayout, splitListenBreite, type SyncChatLike, defaultSettings, normalizeSettings, overlayLocalSettings, settingsServerKeys, normalizeSources, fontScaleFor, type KittySettings } from "./lib";
+import { Utf8Decoder, SseParser, argSummary, breakLongLines, breakUnbreakable, relativeTime, uid, cronLabel, presetCron, WEEKDAYS_DE, toolMeta, applyPermission, classifyError, isRetryable, deriveTitle, absoluteImageUri, setImageBaseUrl, tooTall, normalizeBlankRuns, stripDilFences, isBlankAiMessage, compactChatsForStorage, preferServerAttachments, shouldResumeLive, mergeServerTail, longestTurnText, turnTextOfLastTurn, collapseTurnBubbles, INCOMPLETE_TURN_HINT, TURN_SEGMENT_SEP, sanitizeLoadedMessages, stripErrorFlags, filterChatsBySource, chatSourceCounts, modelSections, modelSheetMaxHeight, type ModelOption, MAX_BUBBLE_PT, BUBBLE_PREVIEW_PT, COLLAPSED_HINT, shouldCollapseBubble, healTruncatedMessages, createOpenedRegistry, isRestartErrorKind, isRestartErrorText, RESTART_RELOAD_DELAYS_MS, type ChatSourceFilter, type CronPreset, type PermissionRequest, mergeServerChats, naechsteRemoteListe, remoteCachePayload, saubererChatTitel, saubereVorschau, saubererServerKey, istBreitLayout, splitListenBreite, type SyncChatLike, defaultSettings, normalizeSettings, overlayLocalSettings, settingsServerKeys, normalizeSources, fontScaleFor, keepUserTurnsBefore, type KittySettings } from "./lib";
 import { Dil, DilBereich, DilRichText } from "./Dil";
 import { SichererBlock } from "./SichererBlock";
 import { aiFontFamily, colors, monoFontFamily, oaicolors, uiFontFamily } from "./theme";
@@ -4977,15 +4977,13 @@ export default function App() {
     }
     if (res.status === 404) return -1; // keine Server-Session → lokal wie bisher
     if (!res.ok) return null;
-    const d = (await res.json().catch(() => null)) as { messages?: any[] } | null;
-    const msgs: any[] = Array.isArray(d?.messages) ? d!.messages : [];
-    // Position der bearbeiteten Nachricht: erst ueber die id, sonst ueber den Text.
-    let pos = msgs.findIndex((m) => String(m?.id ?? "") === userMsg.id);
-    if (pos < 0) {
-      pos = msgs.findIndex((m) => m?.role === "user" && String(m?.text ?? "") === (userMsg.text || ""));
-    }
-    if (pos < 0) return null; // nicht sicher zuordenbar → lieber nichts schneiden
-    return msgs.slice(0, pos).filter((m) => m?.role === "user").length;
+    const d = (await res.json().catch(() => null)) as { messages?: unknown } | null;
+    const msgs = Array.isArray((d as { messages?: unknown })?.messages)
+      ? ((d as { messages: { id?: unknown; role?: unknown; text?: unknown }[] }).messages)
+      : [];
+    // Zuordnung/Zaehlung liegt in lib.ts (getestet): id zuerst, sonst LETZTE
+    // Text-Fundstelle — die erste wuerde bei doppeltem Text zu viel loeschen.
+    return keepUserTurnsBefore(msgs, userMsg.id, userMsg.text || "");
   }
 
   async function editUserMessage(userMsg: Msg) {
@@ -5045,7 +5043,10 @@ export default function App() {
           return;
         }
         lokalSchneiden();
-      });
+      })
+      // Letzter Schritt kann setState auf einer gerade verlassenen Ansicht ausloesen:
+      // Rejection schlucken, statt sie als unbehandelten Fehler zu melden.
+      .catch(() => {});
   }
   // Bewertung (Gut/Schlecht) an den Server melden — best effort, Fehler stoeren nicht.
   function sendMessageFeedback(m: Msg, value: "up" | "down") {
@@ -5311,17 +5312,20 @@ export default function App() {
         // seine Antwort darf die neueren Treffer nicht ueberschreiben.
         if (ctrl.signal.aborted) return;
         const liste: any[] = Array.isArray(d?.chats) ? d.chats : [];
+        // Fremdes JSON: Strings hart begrenzen, damit ein manipulierter/fehlerhafter
+        // Server keine riesigen Titel/Vorschauen in den Chat-Store schreibt.
+        const txt = (v: unknown, max: number) => String(v ?? "").slice(0, max);
         const treffer: Chat[] = liste.slice(0, 50).map((c) => ({
-          id: String(c?.id ?? ""),
-          title: String(c?.title || "(ohne Titel)"),
+          id: txt(c?.id, 512),
+          title: txt(c?.title, 200) || "(ohne Titel)",
           messages: [],
           createdAt: Number(c?.updatedAt) || 0,
           updatedAt: Number(c?.updatedAt) || 0,
           source: (c?.source === "whatsapp" ? "whatsapp" : c?.source === "terminal" ? "terminal" : "app") as ChatSource,
           readOnly: !!c?.readOnly || c?.writable === false,
           remote: true,
-          serverKey: typeof c?.key === "string" ? c.key : undefined,
-          preview: typeof c?.preview === "string" ? c.preview : undefined,
+          serverKey: typeof c?.key === "string" ? c.key.slice(0, 512) : undefined,
+          preview: typeof c?.preview === "string" ? c.preview.slice(0, 300) : undefined,
           archived: !!c?.archived,
         })).filter((c) => c.id.length > 0);
         setServerSuchTreffer(treffer);

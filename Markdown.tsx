@@ -697,9 +697,9 @@ export function Markdown({ text }: { text: string }) {
       flush();
       return nodes;
     } catch {
-      // Fallback: roher Text
+      // Fallback: roher Text (mit derselben Schriftgroesse wie der Normalfall)
       return (
-        <Text selectable style={styles.paragraph}>
+        <Text selectable style={skaliert(styles.paragraph, 15, 22)}>
           {breakUnbreakable(text)}
         </Text>
       );

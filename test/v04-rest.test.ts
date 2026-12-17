@@ -16,6 +16,7 @@ import {
   formatTurnDuration,
   normalizeSources,
   sourceDomain,
+  keepUserTurnsBefore,
 } from "../lib.ts";
 
 const appSrc = readFileSync(new URL("../App.tsx", import.meta.url), "utf8");
@@ -55,6 +56,9 @@ test("B: truncate vor dem lokalen Abschneiden, keepUserTurns korrekt gezaehlt", 
   // Gekuerzter/verdichteter Verlauf: in der Server-Session zaehlen statt raten.
   assert.match(appSrc, /const lokalVollstaendig = !chat\.bodyCompacted && chat\.messages\.length < MAX_LOKALE_NACHRICHTEN;/);
   assert.match(appSrc, /const vomServer = await serverKeepUserTurns\(chat\.id, userMsg\);/);
+  // Die Zuordnung selbst liegt in lib.ts (unit-getestet), nicht mehr inline.
+  assert.match(appSrc, /return keepUserTurnsBefore\(msgs, userMsg\.id, userMsg\.text \|\| ""\);/);
+  assert.equal(appSrc.includes("msgs.findIndex("), false);
   // Aufruf ist ein POST mit Timeout (haengt sonst bei totem Server).
   assert.match(appSrc, /\/api\/chat\/truncate`[\s\S]{0,400}method: "POST"/);
   // 404 = keine Server-Session → lokal wie bisher; andere Fehler → Alert und NICHTS schneiden.
@@ -235,6 +239,41 @@ test("normalizeSources: nur http(s), Dubletten raus, max 8", () => {
   for (const x of s) assert.match(x.url, /^https?:\/\//);
   // Nicht-Arrays und Muell liefern eine leere Liste statt zu werfen.
   for (const muell of [null, undefined, "x", 7, {}]) assert.deepEqual(normalizeSources(muell), []);
+});
+
+// ───────── keepUserTurnsBefore: Zaehlung fuer POST /api/chat/truncate ─────────
+
+const session = [
+  { id: "s1", role: "user", text: "erste" },
+  { id: "s2", role: "assistant", text: "antwort 1" },
+  { id: "s3", role: "user", text: "weiter" },
+  { id: "s4", role: "assistant", text: "antwort 2" },
+  { id: "s5", role: "user", text: "weiter" },
+  { id: "s6", role: "assistant", text: "antwort 3" },
+  { id: "s7", role: "user", text: "dritte" },
+];
+
+test("keepUserTurnsBefore: id-Treffer zaehlt nur user-Nachrichten davor", () => {
+  assert.equal(keepUserTurnsBefore(session, "s7", "dritte"), 3);
+  assert.equal(keepUserTurnsBefore(session, "s1", "erste"), 0);
+  assert.equal(keepUserTurnsBefore(session, "s5", "egal"), 2);
+});
+
+test("keepUserTurnsBefore: doppelter Text trifft die LETZTE Fundstelle (kein Datenverlust)", () => {
+  // Lokale ids ("u…") gibt es serverseitig nicht -> Text-Weg. Die erste Fundstelle
+  // waere Index 2 (keepUserTurns=1) und der Server wuerde zu viel loeschen.
+  const n = keepUserTurnsBefore(session, "u-lokal-123", "weiter");
+  assert.equal(n, 2, "letzte Fundstelle: 2 user-Nachrichten davor (s1, s3)");
+  assert.notEqual(n, 1);
+});
+
+test("keepUserTurnsBefore: Whitespace-tolerant, leerer Text und Muell -> null", () => {
+  assert.equal(keepUserTurnsBefore([{ id: "a", role: "user", text: "  hallo   Welt " }], "x", "hallo Welt"), 0);
+  assert.equal(keepUserTurnsBefore(session, "unbekannt", "   "), null);
+  assert.equal(keepUserTurnsBefore(session, "unbekannt", "gibt es nicht"), null);
+  assert.equal(keepUserTurnsBefore(null, "a", "b"), null);
+  assert.equal(keepUserTurnsBefore([], "a", "b"), null);
+  assert.equal(keepUserTurnsBefore([{ role: "assistant", text: "x" }], "x", "x"), null);
 });
 
 test("sourceDomain: Domain ohne www, Fallback ohne Crash", () => {
