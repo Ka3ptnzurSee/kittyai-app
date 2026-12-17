@@ -3130,14 +3130,39 @@ export default function App() {
       const r = mergeServerChats(locals, list);
 
       // Server-Titel/Zeit auf lokale Chats anwenden — race-sicher über prev.
-      if (r.stats.bekannt > 0 || r.stats.titelUebernommen > 0) {
+      // Marken (Angeheftet/Stern/Archiv) kommen aus der ROHEN Server-Liste, weil
+      // mergeServerChats archivierte lokale Chats aus r.chats herausfiltert — sonst
+      // bliebe eine auf Gerät B gesetzte Archiv-Marke auf Gerät A unsichtbar.
+      const marken = new Map<string, { pinned?: boolean; starred?: boolean; archived?: boolean }>();
+      const markenKey = new Map<string, { pinned?: boolean; starred?: boolean; archived?: boolean }>();
+      for (const roh of list) {
+        const id = String(roh?.id ?? "").trim();
+        const key = String(roh?.key ?? "").trim();
+        const m = {
+          pinned: typeof roh?.pinned === "boolean" ? roh.pinned : undefined,
+          starred: typeof roh?.starred === "boolean" ? roh.starred : undefined,
+          archived: typeof roh?.archived === "boolean" ? roh.archived : undefined,
+        };
+        if (id) marken.set(id, m);
+        if (key) markenKey.set(key, m);
+      }
+      if (r.stats.bekannt > 0 || r.stats.titelUebernommen > 0 || marken.size > 0) {
         const neu = new Map(r.chats.map((c) => [String(c.id), c]));
         setChats((prev) =>
           prev.map((c) => {
             const n = neu.get(String(c.id));
-            if (!n) return c;
-            if (n.title === c.title && n.updatedAt === c.updatedAt && n.serverKey === c.serverKey) return c;
-            return { ...c, title: n.title ?? c.title, updatedAt: n.updatedAt ?? c.updatedAt, serverKey: n.serverKey ?? c.serverKey };
+            const m = marken.get(String(c.id)) || (c.serverKey ? markenKey.get(String(c.serverKey)) : undefined);
+            const pinned = m?.pinned ?? c.pinned;
+            const starred = m?.starred ?? c.starred;
+            const archived = m?.archived ?? c.archived;
+            const titel = n?.title ?? c.title;
+            const zeit = n?.updatedAt ?? c.updatedAt;
+            const key = n?.serverKey ?? c.serverKey;
+            if (
+              titel === c.title && zeit === c.updatedAt && key === c.serverKey &&
+              pinned === c.pinned && starred === c.starred && archived === c.archived
+            ) return c;
+            return { ...c, title: titel, updatedAt: zeit, serverKey: key, pinned, starred, archived };
           }),
         );
       }
@@ -4925,8 +4950,12 @@ export default function App() {
         style={[styles.chatRow, isActive && styles.chatRowActive]}
       >
         <View style={styles.chatRowMain}>
-          <Text style={[styles.chatRowTitle, isBusy && { color: colors.accent }]} numberOfLines={1} ellipsizeMode="tail">
+          <Text style={[styles.chatRowTitle, isBusy && { color: colors.accent }]} numberOfLines={2} ellipsizeMode="tail">
             {item.title || "Chat"}
+          </Text>
+          {/* Metazeile: Quelle + relative Zeit (auch ohne langen Titel unterscheidbar). */}
+          <Text style={styles.chatRowMeta} numberOfLines={1} ellipsizeMode="tail">
+            {`${srcText || "App"} · ${relativeTime(item.updatedAt)}`}
           </Text>
           <Text style={styles.chatRowPreview} numberOfLines={1} ellipsizeMode="tail">
             {preview}
@@ -4978,8 +5007,11 @@ export default function App() {
   const lokalIds = new Set(folderScoped.map((c) => c.id));
   const nurServer = (folderFilter ? [] : remoteChats).filter((c) => !lokalIds.has(c.id));
   // S7: Archiv-Umschalter. Archivierte Chats stehen nur in der Archiv-Ansicht,
-  // die Hauptliste zeigt sie nicht (wie ChatGPTs Sidebar).
-  const archivAnzahl = [...chats, ...remoteChats].filter((c) => !!c.archived).length;
+  // die Hauptliste zeigt sie nicht (wie ChatGPTs Sidebar). Gezaehlt ueber IDs,
+  // damit ein lokaler Chat + seine Server-Huelle nicht doppelt zaehlen.
+  const archivAnzahl = new Set(
+    [...chats, ...remoteChats].filter((c) => !!c.archived).map((c) => String(c.id)),
+  ).size;
   const mergedChats = [...folderScoped, ...nurServer]
     .filter((c) => (archivAnzeigen ? !!c.archived : !c.archived))
     .sort((a, b) => b.updatedAt - a.updatedAt);
@@ -5666,9 +5698,9 @@ export default function App() {
                 onPress={() => setArchivAnzeigen((v) => !v)}
                 style={[styles.srcFilterChip, archivAnzeigen && styles.srcFilterChipActive]}
                 hitSlop={4}
-                accessibilityRole="checkbox"
+                accessibilityRole="switch"
                 accessibilityState={{ checked: archivAnzeigen }}
-                accessibilityLabel={archivAnzeigen ? "Archiv ausgeblendet anzeigen" : "Archiv anzeigen"}
+                accessibilityLabel={archivAnzeigen ? "Archiv ausblenden" : "Archiv anzeigen"}
               >
                 <Text style={[styles.srcFilterText, archivAnzeigen && styles.srcFilterTextActive]}>{`Archiv ${archivAnzahl}`}</Text>
               </Pressable>
@@ -6063,7 +6095,7 @@ export default function App() {
               <Ionicons name="settings-outline" size={18} color={colors.text} />
               <Text style={styles.moreRowText}>Einstellungen</Text>
             </Pressable>
-            <Pressable style={styles.moreRow} onPress={() => { void refreshUsage(activeChatId, true); }} accessibilityRole="button" accessibilityLabel="Verbrauch aktualisieren">
+            <Pressable style={styles.moreRow} onPress={() => { setMoreOpen(false); void refreshUsage(activeChatId, true); }} accessibilityRole="button" accessibilityLabel="Verbrauch aktualisieren">
               <Ionicons name="refresh-outline" size={18} color={colors.text} />
               <Text style={styles.moreRowText}>Verbrauch aktualisieren</Text>
             </Pressable>

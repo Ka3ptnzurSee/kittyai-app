@@ -85,7 +85,7 @@ export const styles = StyleSheet.create({
   userText: { color: colors.text, fontSize: 15, lineHeight: 22, fontFamily: uiFontFamily },
   // ChatGPT-Kopfzeile: Titel zentriert, keine Unterzeile, Aktionen als runde Icons.
   headerTitleCentered: { textAlign: "center" },
-  headerSubRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, marginTop: 2 },
+  headerSubRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, marginTop: 2, maxWidth: "100%", overflow: "hidden" },
   headerIconBtn: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
   moreSheet: { backgroundColor: colors.surface, borderTopLeftRadius: 16, borderTopRightRadius: 16, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 26 },
   moreRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 13, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
@@ -253,6 +253,7 @@ export const styles = StyleSheet.create({
   chatRowActive: { backgroundColor: oaicolors.bgUserMessage },
   chatRowMain: { flex: 1, minWidth: 0 },
   chatRowTitle: { color: colors.text, fontSize: 15, lineHeight: 20, fontWeight: "500" },
+  chatRowMeta: { color: colors.muted, fontSize: 12, lineHeight: 16, marginTop: 1 },
   chatRowPreview: { color: colors.muted, fontSize: 13, lineHeight: 18, marginTop: 1 },
   chatRowMore: { width: 32, height: 32, alignItems: "center", justifyContent: "center" },
   // Feste Blockhöhe = kein Layout-Sprung zwischen 1- und 2-zeiligen Titeln.
@@ -324,13 +325,13 @@ export const styles = StyleSheet.create({
   sendBtn: { width: 42, height: 42, borderRadius: 999, backgroundColor: colors.accent, alignItems: "center", justifyContent: "center" },
   sendBtnDisabled: { backgroundColor: colors.muted },
   disclaimer: { textAlign: "center", color: colors.muted, fontSize: 11, paddingTop: 2, paddingBottom: 6 },
-  modelBarChip: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, borderWidth: 1, borderColor: colors.border, alignSelf: "flex-start" },
+  modelBarChip: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, borderWidth: 1, borderColor: colors.border, alignSelf: "flex-start", flexShrink: 1 },
   // Auto-Modus-Chip: gleiche Form wie der Modell-Chip, Farbe/Punkt zeigen den Zustand.
   autoModeChipOn: { borderColor: colors.accent, backgroundColor: "rgba(2,133,255,0.10)" },
   autoModeDot: { width: 7, height: 7, borderRadius: 999, backgroundColor: colors.border },
   autoModeDotOn: { backgroundColor: colors.accent },
   autoModeTextOn: { color: colors.accent },
-  modelBarText: { fontSize: 11, fontWeight: "700", color: colors.muted, letterSpacing: 0.4 },
+  modelBarText: { fontSize: 11, fontWeight: "700", color: colors.muted, letterSpacing: 0.4, flexShrink: 1 },
   modalBackdrop: { flex: 1, backgroundColor: "rgba(26,25,24,0.35)", justifyContent: "center", padding: 24 },
   modalCard: { backgroundColor: colors.surface, borderRadius: 16, padding: 20, borderWidth: 1, borderColor: colors.border },
   modalTitle: { fontSize: 18, fontWeight: "700", color: colors.text },

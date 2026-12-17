@@ -44,9 +44,23 @@ test("S7: Listen-Gruppen Angeheftet/Stern und Archiv-Umschalter", () => {
   assert.match(appSrc, /archivAnzeigen \? !!c\.archived : !c\.archived/);
 });
 
-test("S7: leere Zustaende wie ChatGPT (Begruessung + Vorschlaege)", () => {
-  assert.match(appSrc, /Wie kann ich dir heute helfen\?/);
-  assert.match(appSrc, /Vorschlag: \$\{s\}/);
+test("S7: leere Zustaende wie ChatGPT (Begruessung + Vorschlaege in der Liste)", () => {
+  // Listen-Empty-State (nicht der Chat-Begruessungstext): Ueberschrift + Vorschlags-Chips.
+  assert.match(appSrc, /archivAnzeigen \? "Archiv ist leer" : "Womit kann ich dir helfen\?"/);
+  assert.match(appSrc, /accessibilityLabel=\{`Vorschlag: \$\{s\}`\}/);
+  assert.match(styleSrc, /suggestionChip: \{/);
+});
+
+test("S7: Chatzeile haelt Quelle + relative Zeit und 2 Titelzeilen", () => {
+  // USER.md: Titel 2 Zeilen (ellipsize tail), Metazeile Quelle + relative Zeit darunter.
+  assert.match(appSrc, /numberOfLines=\{2\} ellipsizeMode="tail">\s*\{item\.title \|\| "Chat"\}/);
+  assert.match(appSrc, /`\$\{srcText \|\| "App"\} · \$\{relativeTime\(item\.updatedAt\)\}`/);
+});
+
+test("S9: entfaellte Styles sind wirklich weg", () => {
+  for (const key of ["chatItem", "chatAvatar", "usageSub", "counterRow", "modelBar", "logoText"]) {
+    assert.equal(new RegExp(`^  ${key}:`, "m").test(styleSrc), false, key);
+  }
 });
 
 test("S7: Farbtokens bleiben die ChatGPT-Werte", () => {
