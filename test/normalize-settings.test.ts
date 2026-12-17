@@ -23,6 +23,7 @@ test("vollstaendige Server-Antwort bleibt unveraendert", () => {
     thinkingEffort: "max",
     ttsSpeed: 1.5,
     showTimestamps: false,
+    answerStyle: "detailed",
   });
   assert.deepEqual(s, {
     language: "en",
@@ -39,6 +40,7 @@ test("vollstaendige Server-Antwort bleibt unveraendert", () => {
     thinkingEffort: "max",
     ttsSpeed: 1.5,
     showTimestamps: false,
+    answerStyle: "detailed",
   });
 });
 
@@ -59,6 +61,7 @@ test("fehlende Felder fallen auf die Standardwerte zurueck", () => {
     thinkingEffort: "high",
     ttsSpeed: 1,
     showTimestamps: true,
+    answerStyle: "normal",
   });
   // defaultSettings() = dieselbe Vorgabe (Server-Defaults aus routes/settings.js).
   assert.deepEqual(defaultSettings(), s);
@@ -120,4 +123,13 @@ test("Nicht-Objekte liefern null statt zu werfen", () => {
   for (const kaputt of [null, undefined, "x", 7, [], true]) {
     assert.equal(normalizeSettings(kaputt), null, `kaputt: ${String(kaputt)}`);
   }
+});
+
+// S10 (18.12.2026): Antwortlaenge kurz/standard/ausfuehrlich
+test("answerStyle: normal Default, short/detailed erlaubt, Unbekanntes faellt auf normal (S10)", () => {
+  assert.equal(defaultSettings().answerStyle, "normal");
+  assert.equal(normalizeSettings({ answerStyle: "short" })?.answerStyle, "short");
+  assert.equal(normalizeSettings({ answerStyle: "detailed" })?.answerStyle, "detailed");
+  assert.equal(normalizeSettings({ answerStyle: "riesig" })?.answerStyle, "normal");
+  assert.equal(normalizeSettings({ answerStyle: 5 })?.answerStyle, "normal");
 });
