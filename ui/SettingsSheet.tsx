@@ -10,6 +10,7 @@ import { Modal, ScrollView, Switch, Text, View } from "react-native";
 import { Ionicons } from "../icons";
 import { colors } from "../theme";
 import { styles } from "../styles";
+import Constants from "expo-constants";
 import { Pressable } from "../components";
 import { ProjectsSection } from "./ProjectsSection";
 
@@ -166,6 +167,9 @@ export function SettingsSheet({
             ) : (
               <Text style={styles.settingHint}>{error ? "" : "Lädt …"}</Text>
             )}
+            <Text style={styles.settingHint}>
+              {`Version ${Constants.expoConfig?.version || "?"}+${Constants.expoConfig?.ios?.buildNumber || "?"}`}
+            </Text>
           </ScrollView>
           <Pressable onPress={onClose} style={styles.pairButton} accessibilityRole="button" accessibilityLabel="Fertig">
             <Text style={styles.pairButtonText}>Fertig</Text>
