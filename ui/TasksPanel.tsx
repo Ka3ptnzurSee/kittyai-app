@@ -10,7 +10,7 @@ import { styles } from "../styles";
 import type { Task, Schedule } from "../lib/appTypes";
 
 /** Eine Langzeit-Aufgabe als Karte (Status-Badge + Ergebnis-Vorschau). */
-export function TaskCard({ task }: { task: Task }) {
+function TaskCard({ task }: { task: Task }) {
   const statusInfo: Record<string, { label: string; color: string }> = {
     pending: { label: "wartet", color: colors.muted },
     running: { label: "läuft…", color: colors.accent },

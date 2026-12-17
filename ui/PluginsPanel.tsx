@@ -11,7 +11,7 @@ import { styles } from "../styles";
 import type { Connector, ConnectedPlatform } from "../lib/appTypes";
 
 // Grün darf nur eins heißen: der Connector hat auf initialize + tools/list geantwortet.
-export function connectorStatusLabel(c: Connector): string {
+function connectorStatusLabel(c: Connector): string {
   if (c.status === "ok") {
     const tools = typeof c.tools === "number" ? ` · ${c.tools} Tools` : "";
     return `verbunden${tools}${c.server ? ` · ${c.server}` : ""}`;
@@ -22,21 +22,21 @@ export function connectorStatusLabel(c: Connector): string {
   return `nicht verbunden${c.detail ? `: ${c.detail}` : ""}`;
 }
 
-export function connectorDotColor(c: Connector): string {
+function connectorDotColor(c: Connector): string {
   if (c.status === "ok") return colors.success;
   if (c.status === "error") return colors.danger;
   if (c.status === "timeout") return colors.warning;
   return colors.muted;
 }
 
-export function platformStatusLabel(p: ConnectedPlatform): string {
+function platformStatusLabel(p: ConnectedPlatform): string {
   if (p.status === "ok") return "verbunden";
   if (p.status === "warning") return "teilweise verbunden";
   if (p.status === "unknown" || p.status === undefined) return "ungeprüft";
   return "nicht verbunden";
 }
 
-export function platformDotColor(p: ConnectedPlatform): string {
+function platformDotColor(p: ConnectedPlatform): string {
   if (p.status === "ok") return colors.success;
   if (p.status === "warning") return colors.warning;
   if (p.status === "unknown" || p.status === undefined) return colors.muted;
@@ -66,7 +66,7 @@ export function MetaList({ list, title }: { list: { id: string; name: string; de
   );
 }
 
-export type ConnectorForm = { name: string; agent: string; description: string };
+type ConnectorForm = { name: string; agent: string; description: string };
 
 /** Connectoren-Tab: Plattform-Status, verfügbare MCP-Connectoren, eigene Connectoren. */
 export function ConnectorsPanel({

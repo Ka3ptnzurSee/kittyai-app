@@ -82,7 +82,7 @@ export function ChatMenuSheet({
   );
 }
 
-export type Denkstufe = "low" | "high" | "max";
+type Denkstufe = "low" | "high" | "max";
 
 /**
  * S7: „…“-Menü der Kopfzeile — bündelt die früheren Kopfzeilen-Knöpfe wie bei ChatGPT
