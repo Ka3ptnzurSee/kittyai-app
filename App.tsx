@@ -4963,6 +4963,10 @@ export default function App() {
   // Auszug. Dann waere der gezaehlte Wert zu klein und der Server wuerde zu viel
   // loeschen -> bei unvollstaendigem Verlauf wird in der Server-Session gezaehlt.
   const MAX_LOKALE_NACHRICHTEN = 300;
+  // Laeuft fuer diesen Chat schon ein Bearbeiten-Schnitt? Der await auf die
+  // Server-Session dauert bis zu 10 s — ohne Sperre feuern zwei schnelle
+  // Bearbeitungen zwei POST /api/chat/truncate (Review MEDIUM Runde 3).
+  const editBusyRef = useRef<Set<string>>(new Set());
   async function serverKeepUserTurns(chatId: string, userMsg: Msg): Promise<number | null> {
     const base = serverUrl.replace(/\/+$/, "");
     let res: Response;
@@ -5004,16 +5008,23 @@ export default function App() {
       setInput(userMsg.text || "");
       setReplyingTo(null);
     };
-    // Lokale Zaehlung nur, wenn der Verlauf lokal vollstaendig vorliegt.
-    const lokalVollstaendig = !chat.bodyCompacted && chat.messages.length < MAX_LOKALE_NACHRICHTEN;
+    if (editBusyRef.current.has(chat.id)) return; // Schnitt laeuft schon
+    editBusyRef.current.add(chat.id);
+    // Gezaehlt wird in der Server-Session, sobald es eine gibt (serverKey): der
+    // lokale Verlauf kann gekuerzt, verdichtet oder von einem anderen Client
+    // veraltet sein — eine zu kleine Zahl wuerde zu viel loeschen (Review MEDIUM).
+    // Nur ohne Server-Identitaet und bei vollem lokalem Verlauf zaehlt die App selbst.
+    const lokalVollstaendig = !chat.serverKey && !chat.bodyCompacted && chat.messages.length < MAX_LOKALE_NACHRICHTEN;
     let keepUserTurns = chat.messages.slice(0, idx).filter((m) => m.role === "user").length;
     if (!lokalVollstaendig) {
       const vomServer = await serverKeepUserTurns(chat.id, userMsg);
       if (vomServer === -1) {
         lokalSchneiden(); // 404: keine Server-Session → wie bisher lokal
+        editBusyRef.current.delete(chat.id);
         return;
       }
       if (vomServer === null) {
+        editBusyRef.current.delete(chat.id);
         Alert.alert("Bearbeiten fehlgeschlagen", "Der Verlauf konnte auf dem Server nicht eindeutig zugeordnet werden — es wurde nichts gekürzt.");
         return;
       }
@@ -5046,7 +5057,8 @@ export default function App() {
       })
       // Letzter Schritt kann setState auf einer gerade verlassenen Ansicht ausloesen:
       // Rejection schlucken, statt sie als unbehandelten Fehler zu melden.
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => { editBusyRef.current.delete(chat.id); });
   }
   // Bewertung (Gut/Schlecht) an den Server melden — best effort, Fehler stoeren nicht.
   function sendMessageFeedback(m: Msg, value: "up" | "down") {
@@ -5315,17 +5327,23 @@ export default function App() {
         // Fremdes JSON: Strings hart begrenzen, damit ein manipulierter/fehlerhafter
         // Server keine riesigen Titel/Vorschauen in den Chat-Store schreibt.
         const txt = (v: unknown, max: number) => String(v ?? "").slice(0, max);
+        // Zeit nur als endliche Zahl uebernehmen ("1e999" waere Infinity und wuerde
+        // jede Sortierung/relativeTime verfaelschen).
+        const zeit = (v: unknown) => {
+          const n = Number(v);
+          return Number.isFinite(n) && n > 0 ? n : 0;
+        };
         const treffer: Chat[] = liste.slice(0, 50).map((c) => ({
           id: txt(c?.id, 512),
           title: txt(c?.title, 200) || "(ohne Titel)",
           messages: [],
-          createdAt: Number(c?.updatedAt) || 0,
-          updatedAt: Number(c?.updatedAt) || 0,
+          createdAt: zeit(c?.updatedAt),
+          updatedAt: zeit(c?.updatedAt),
           source: (c?.source === "whatsapp" ? "whatsapp" : c?.source === "terminal" ? "terminal" : "app") as ChatSource,
           readOnly: !!c?.readOnly || c?.writable === false,
           remote: true,
           serverKey: typeof c?.key === "string" ? c.key.slice(0, 512) : undefined,
-          preview: typeof c?.preview === "string" ? c.preview.slice(0, 300) : undefined,
+          preview: typeof c?.preview === "string" ? saubereVorschau(c.preview, 300) || undefined : undefined,
           archived: !!c?.archived,
         })).filter((c) => c.id.length > 0);
         setServerSuchTreffer(treffer);

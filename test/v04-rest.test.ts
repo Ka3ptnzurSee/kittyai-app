@@ -53,12 +53,20 @@ test("B: truncate vor dem lokalen Abschneiden, keepUserTurns korrekt gezaehlt", 
   assert.match(appSrc, /\/api\/chat\/truncate/);
   assert.match(appSrc, /JSON\.stringify\(\{ chatId: chat\.id, keepUserTurns \}\)/);
   assert.match(appSrc, /let keepUserTurns = chat\.messages\.slice\(0, idx\)\.filter\(\(m\) => m\.role === "user"\)\.length;/);
-  // Gekuerzter/verdichteter Verlauf: in der Server-Session zaehlen statt raten.
-  assert.match(appSrc, /const lokalVollstaendig = !chat\.bodyCompacted && chat\.messages\.length < MAX_LOKALE_NACHRICHTEN;/);
   assert.match(appSrc, /const vomServer = await serverKeepUserTurns\(chat\.id, userMsg\);/);
   // Die Zuordnung selbst liegt in lib.ts (unit-getestet), nicht mehr inline.
   assert.match(appSrc, /return keepUserTurnsBefore\(msgs, userMsg\.id, userMsg\.text \|\| ""\);/);
   assert.equal(appSrc.includes("msgs.findIndex("), false);
+  // Mit Server-Identitaet (serverKey) zaehlt immer der Server — der lokale Verlauf
+  // kann veraltet/gekuerzt sein (Review MEDIUM).
+  assert.match(appSrc, /const lokalVollstaendig = !chat\.serverKey && !chat\.bodyCompacted/);
+  // Nur EIN truncate je Chat gleichzeitig (await bis 10 s).
+  assert.match(appSrc, /const editBusyRef = useRef<Set<string>>\(new Set\(\)\);/);
+  assert.match(appSrc, /if \(editBusyRef\.current\.has\(chat\.id\)\) return;/);
+  assert.match(appSrc, /\.finally\(\(\) => \{ editBusyRef\.current\.delete\(chat\.id\); \}\);/);
+  // Zeitstempel nur endlich (kein Infinity aus "1e999"), Vorschau ueber lib-Helfer.
+  assert.match(appSrc, /Number\.isFinite\(n\) && n > 0 \? n : 0/);
+  assert.match(appSrc, /saubereVorschau\(c\.preview, 300\)/);
   // Aufruf ist ein POST mit Timeout (haengt sonst bei totem Server).
   assert.match(appSrc, /\/api\/chat\/truncate`[\s\S]{0,400}method: "POST"/);
   // 404 = keine Server-Session → lokal wie bisher; andere Fehler → Alert und NICHTS schneiden.
@@ -265,6 +273,15 @@ test("keepUserTurnsBefore: doppelter Text trifft die LETZTE Fundstelle (kein Dat
   const n = keepUserTurnsBefore(session, "u-lokal-123", "weiter");
   assert.equal(n, 2, "letzte Fundstelle: 2 user-Nachrichten davor (s1, s3)");
   assert.notEqual(n, 1);
+});
+
+test("keepUserTurnsBefore: serverseitig doppelte id trifft die letzte Fundstelle", () => {
+  const doppelt = [
+    { id: "x", role: "user", text: "a" },
+    { id: "y", role: "assistant", text: "b" },
+    { id: "x", role: "user", text: "c" },
+  ];
+  assert.equal(keepUserTurnsBefore(doppelt, "x", ""), 1, "letzte id-Fundstelle, 1 user-Nachricht davor");
 });
 
 test("keepUserTurnsBefore: Whitespace-tolerant, leerer Text und Muell -> null", () => {

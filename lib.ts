@@ -2017,7 +2017,14 @@ export function keepUserTurnsBefore(
 ): number | null {
   if (!Array.isArray(messages) || messages.length === 0) return null;
   const id = String(msgId || "");
-  let pos = id ? messages.findIndex((m) => m && String(m.id ?? "") === id) : -1;
+  // Auch der id-Weg sucht von hinten: serverseitig doppelte ids wuerden sonst —
+  // wie beim Text — eine zu kleine Zahl und damit zu viel Loeschung ergeben.
+  let pos = -1;
+  if (id) {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i] && String(messages[i].id ?? "") === id) { pos = i; break; }
+    }
+  }
   if (pos < 0) {
     const gesucht = String(text || "").replace(/\s+/g, " ").trim();
     if (!gesucht) return null;
