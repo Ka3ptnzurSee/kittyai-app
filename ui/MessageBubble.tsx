@@ -464,7 +464,8 @@ export function MessageBubble({
             <Ionicons name={feedback === "down" ? "thumbs-down" : "thumbs-down-outline"} size={13} color={feedback === "down" ? colors.danger : colors.muted} />
           </Pressable>
         ) : null}
-        {!isUser && isLast && onRegenerate ? (
+        {/* Sprint S12: "Neu generieren" an JEDER Antwort, nicht nur an der letzten. */}
+        {!isUser && onRegenerate ? (
           <Pressable onPress={() => onRegenerate(item)} hitSlop={10} accessibilityLabel="Antwort neu generieren" style={styles.msgActionBtn}>
             <Ionicons name="refresh" size={13} color={colors.muted} />
             <Text style={styles.msgActionText}>Neu generieren</Text>

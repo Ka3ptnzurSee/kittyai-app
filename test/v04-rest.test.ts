@@ -66,10 +66,11 @@ test("B: truncate vor dem lokalen Abschneiden, keepUserTurns korrekt gezaehlt", 
   // Mit Server-Identitaet (serverKey) zaehlt immer der Server — der lokale Verlauf
   // kann veraltet/gekuerzt sein (Review MEDIUM).
   assert.match(appSrc, /const lokalVollstaendig = !chat\.serverKey && !chat\.bodyCompacted/);
-  // Nur EIN truncate je Chat gleichzeitig (await bis 10 s).
-  assert.match(appSrc, /const editBusyRef = useRef<Set<string>>\(new Set\(\)\);/);
-  assert.match(appSrc, /if \(editBusyRef\.current\.has\(chat\.id\)\) return;/);
-  assert.match(appSrc, /\.finally\(\(\) => \{ editBusyRef\.current\.delete\(chat\.id\); \}\);/);
+  // Nur EIN truncate je Chat gleichzeitig (await bis 10 s). Seit S12 heisst die
+  // Sperre schnittBusyRef, weil sie auch "Neu generieren" mitschuetzt.
+  assert.match(appSrc, /const schnittBusyRef = useRef<Set<string>>\(new Set\(\)\);/);
+  assert.match(appSrc, /if \(schnittBusyRef\.current\.has\(chat\.id\)\) return;/);
+  assert.match(appSrc, /\.finally\(\(\) => \{ schnittBusyRef\.current\.delete\(chat\.id\); \}\);/);
   // Zeitstempel nur endlich (kein Infinity aus "1e999"), Vorschau ueber lib-Helfer.
   assert.match(appSrc, /Number\.isFinite\(n\) && n > 0 \? n : 0/);
   assert.match(appSrc, /saubereVorschau\(c\.preview, 300\)/);
