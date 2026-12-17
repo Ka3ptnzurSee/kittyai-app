@@ -20,7 +20,9 @@ module.exports = (ctx) => {
   // zuschlagen, wenn Expo die fertige Config durchreicht.
   const merged = ctx?.config && Object.keys(ctx.config).length ? ctx.config : require("./app.json").expo;
   const out = { ...merged };
-  const experiments = { ...(out.experiments || {}) };
+  // echtes Deep-Copy: verschachtelte experiments-Schluessel duerfen nicht mit dem
+  // Input-Objekt (bzw. dem require-Cache von app.json) geteilt werden.
+  const experiments = out.experiments ? JSON.parse(JSON.stringify(out.experiments)) : {};
   const baseUrl = (process.env.EXPO_WEB_BASE_URL || "").trim();
   if (baseUrl) experiments.baseUrl = baseUrl;
   else delete experiments.baseUrl;
