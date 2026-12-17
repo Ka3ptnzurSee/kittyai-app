@@ -12,14 +12,16 @@
  *
  * Deshalb: baseUrl nur beim Web-Export setzen (`EXPO_WEB_BASE_URL`, gesetzt in
  * `npm run build:web`). Im nativen Build bleibt `experiments` leer.
+ *
+ * Regressionstest: test/app-config.test.ts
  */
-const { expo } = require("./app.json");
-
-module.exports = ({ config } = {}) => {
-  const merged = config && Object.keys(config).length ? config : expo;
+module.exports = (ctx) => {
+  // app.json erst hier laden: ein Parsefehler darf nicht schon beim Modul-Import
+  // zuschlagen, wenn Expo die fertige Config durchreicht.
+  const merged = ctx?.config && Object.keys(ctx.config).length ? ctx.config : require("./app.json").expo;
   const out = { ...merged };
   const experiments = { ...(out.experiments || {}) };
-  const baseUrl = process.env.EXPO_WEB_BASE_URL || "";
+  const baseUrl = (process.env.EXPO_WEB_BASE_URL || "").trim();
   if (baseUrl) experiments.baseUrl = baseUrl;
   else delete experiments.baseUrl;
   if (Object.keys(experiments).length) out.experiments = experiments;
