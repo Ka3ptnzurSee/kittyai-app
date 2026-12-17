@@ -17,7 +17,8 @@ import { Pressable } from "../components";
 import { ProjectsSection } from "./ProjectsSection";
 
 
-const TOGGLES: { key: keyof KittySettings; label: string; hint: string }[] = [
+const BOOL_KEYS = ["showActivity", "showThinking", "memoryEnabled", "compactAuto"] as const;
+const TOGGLES: { key: (typeof BOOL_KEYS)[number]; label: string; hint: string }[] = [
   { key: "showActivity", label: "Werkzeug-Schritte anzeigen", hint: "Karten mit Tool-Aufrufen unter der Antwort" },
   { key: "showThinking", label: "Denk-Block anzeigen", hint: "„Ns nachgedacht“ — Laufzeit des Modells" },
   { key: "memoryEnabled", label: "Persönliches Gedächtnis", hint: "Gespeichertes Wissen in Antworten einbeziehen" },
@@ -53,7 +54,7 @@ export function SettingsSheet({
     let alive = true;
     setError("");
     const base = serverUrl.replace(/\/+$/, "");
-    fetch(`${base}/api/settings`, { headers: authHeaders() })
+    fetch(`${base}/api/settings`, { headers: authHeaders(), signal: AbortSignal.timeout(10000) })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((d: any) => {
         if (!alive) return;
@@ -80,6 +81,7 @@ export function SettingsSheet({
         method: "PATCH",
         headers: { ...authHeaders(), "Content-Type": "application/json" },
         body: JSON.stringify(next),
+        signal: AbortSignal.timeout(10000),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const d: any = await res.json();
@@ -134,6 +136,7 @@ export function SettingsSheet({
                     <Switch
                       value={!!settings[t.key]}
                       disabled={busy}
+                      accessibilityLabel={t.label}
                       onValueChange={(v) => void patch({ [t.key]: v } as Partial<KittySettings>)}
                       trackColor={{ false: colors.border, true: colors.accent }}
                     />
@@ -170,9 +173,9 @@ export function SettingsSheet({
                   <Ionicons name="phone-portrait-outline" size={16} color={colors.muted} />
                 </View>
               </>
-            ) : (
-              <Text style={styles.settingHint}>{error ? "" : "Lädt …"}</Text>
-            )}
+            ) : !error ? (
+              <Text style={styles.settingHint}>Lädt …</Text>
+            ) : null}
             <Text style={styles.settingHint}>
               {`Version ${Constants.expoConfig?.version || "?"}+${(Platform.OS === "ios" ? Constants.expoConfig?.ios?.buildNumber : Constants.expoConfig?.android?.versionCode) || "?"}`}
             </Text>
