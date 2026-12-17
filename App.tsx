@@ -20,8 +20,8 @@ import * as Speech from "expo-speech";
 import { setAudioModeAsync, useAudioPlayer } from "expo-audio";
 import VoiceMode from "./VoiceMode";
 import { openTokenGate, setGateToken } from "./tokenGate";
-import { CHAT_WINDOW_INIT, CHAT_WINDOW_MAX, CHAT_WINDOW_STEP, chatWindowHidden, chatWindowSlice, mirrorOffset, nextAutoWindow, nextManualWindow, shouldAutoLoadOlder } from "./lib";
-import { SPEECH_LANG, SPEECH_RESTART_MS, cleanForSpeech, speechErrorText, voiceHooks } from "./voice";
+import { CHAT_WINDOW_INIT, CHAT_WINDOW_STEP, chatWindowHidden, chatWindowSlice, mirrorOffset, nextAutoWindow, nextManualWindow } from "./lib";
+import { SPEECH_LANG, SPEECH_RESTART_MS, speechErrorText, voiceHooks } from "./voice";
 import { pollTurn } from "./resume";
 // Sprint S6: Entscheidung "Turn eines anderen Geraets anhaengen" (testbar in lib.ts).
 import { planCrossDeviceAttach, attachUrl } from "./lib";
@@ -32,23 +32,21 @@ import * as Updates from "expo-updates";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as SecureStore from "./secureCompat";
 import * as AppleAuthentication from "expo-apple-authentication";
-import * as Clipboard from "expo-clipboard";
 import { secureSet, SecureStoreError } from "./secureStore";
 import Constants from "expo-constants";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
-import { Ionicons, preloadIcons } from "./icons";
+import { preloadIcons } from "./icons";
 import { preloadFonts } from "./fonts";
 import { perfAdd, perfEnd, perfStart, takePerfSamples, moduleStartedAt } from "./perf";
 import { ScrollPilot } from "./scrollPilot";
-import { Utf8Decoder, SseParser, argSummary, breakLongLines, relativeTime, uid, presetCron, toolMeta, applyPermission, classifyError, isRetryable, deriveTitle, setImageBaseUrl, tooTall, normalizeBlankRuns, compactChatsForStorage, preferServerAttachments, shouldResumeLive, mergeServerTail, longestTurnText, turnTextOfLastTurn, collapseTurnBubbles, INCOMPLETE_TURN_HINT, TURN_SEGMENT_SEP, sanitizeLoadedMessages, stripErrorFlags, filterChatsBySource, chatSourceCounts, modelSections, modelSheetMaxHeight, type ModelOption, MAX_BUBBLE_PT, BUBBLE_PREVIEW_PT, COLLAPSED_HINT, shouldCollapseBubble, healTruncatedMessages, createOpenedRegistry, isRestartErrorKind, isRestartErrorText, RESTART_RELOAD_DELAYS_MS, type ChatSourceFilter, type CronPreset, type PermissionRequest, mergeServerChats, naechsteRemoteListe, remoteCachePayload, saubererChatTitel, saubereVorschau, saubererServerKey, istBreitLayout, splitListenBreite, type SyncChatLike, defaultSettings, normalizeSettings, overlayLocalSettings, settingsServerKeys, normalizeSources, fontScaleFor, keepUserTurnsBefore, type KittySettings } from "./lib";
-import { Dil, DilBereich, DilRichText } from "./Dil";
+import { Utf8Decoder, SseParser, relativeTime, uid, presetCron, applyPermission, classifyError, isRetryable, deriveTitle, setImageBaseUrl, compactChatsForStorage, preferServerAttachments, shouldResumeLive, mergeServerTail, longestTurnText, turnTextOfLastTurn, collapseTurnBubbles, INCOMPLETE_TURN_HINT, TURN_SEGMENT_SEP, sanitizeLoadedMessages, stripErrorFlags, filterChatsBySource, chatSourceCounts, modelSections, modelSheetMaxHeight, type ModelOption, healTruncatedMessages, isRestartErrorKind, isRestartErrorText, RESTART_RELOAD_DELAYS_MS, type ChatSourceFilter, type CronPreset, type PermissionRequest, mergeServerChats, naechsteRemoteListe, remoteCachePayload, saubererChatTitel, saubereVorschau, saubererServerKey, type SyncChatLike, defaultSettings, normalizeSettings, overlayLocalSettings, settingsServerKeys, normalizeSources, fontScaleFor, keepUserTurnsBefore, type KittySettings } from "./lib";
 import { SichererBlock } from "./SichererBlock";
-import { aiFontFamily, colors, monoFontFamily, oaicolors, uiFontFamily } from "./theme";
-import { haptic, Pressable, TabsHeader, setHapticsEnabled } from "./components";
+import { colors } from "./theme";
+import { haptic, TabsHeader, setHapticsEnabled } from "./components";
 import { buildIndex, matchingChatIds } from "./searchIndex";
 import { RehaTab } from "./RehaTab";
-import { ActivityList, AttachThumb, MessageBubble, MessageImage, PermissionCard, StreamingCursor, ToolCard } from "./ui/MessageBubble";
+import { MessageBubble } from "./ui/MessageBubble";
 import { styles } from "./styles";
 import { UiPrefsProvider } from "./ui/UiPrefs";
 import { installGlobalErrorHandlers } from "./crashHandler";
@@ -62,6 +60,7 @@ import { detectBase, resolveImageList, resolveAttachments, isEmptyAi, secureGetW
 import { ChatModals, type ChatFolderModal } from "./ui/ChatModals";
 import { PluginsTabView } from "./ui/PluginsTabView";
 import { ChatScreen } from "./ui/ChatScreen";
+import { ChatsTab } from "./ui/ChatsTab";
 // Shell-Sheets (Einstellungen, "…"-Menue, Modellwahl) und Anmelde-Overlays
 // (Login-Browser, Geraete-Kopplung) — Zustand bleibt hier.
 import { ShellModals } from "./ui/ShellModals";
@@ -5031,11 +5030,6 @@ export default function App() {
     );
   }
 
-  // Breite Geraete (iPad, Split-View, quer): Chatliste links, Unterhaltung rechts.
-  // Vorher gab es nur entweder/oder — auf 1024 px stand entweder die Liste oder ein
-  // einzelner Chat ueber die volle Breite.
-  const breit = istBreitLayout(win.width);
-  const splitBreite = splitListenBreite(win.width);
   const chatAnsicht = (chat: Chat) => (
     <ChatScreen
       chat={chat}
@@ -5170,26 +5164,8 @@ export default function App() {
       {tab === "reha" ? (
         <RehaTab serverUrl={serverUrl} authHeaders={authHeaders} />
       ) : tab === "chats" ? (
-        breit ? (
-          // Zwei Spalten: links bleibt die Liste sichtbar, rechts der offene Chat.
-          <View style={styles.splitRow}>
-            <View style={[styles.splitListe, { width: splitBreite }]}>{listenAnsicht}</View>
-            <View style={styles.splitChat}>
-              {activeChat ? (
-                chatAnsicht(activeChat)
-              ) : (
-                <View style={styles.splitLeer}>
-                  <Ionicons name="chatbubbles-outline" size={30} color={colors.muted} />
-                  <Text style={styles.splitLeerText}>Chat links auswählen</Text>
-                </View>
-              )}
-            </View>
-          </View>
-        ) : activeChat ? (
-          chatAnsicht(activeChat)
-        ) : (
-          listenAnsicht
-        )
+        // Breite Geraete zeigen Liste und Chat nebeneinander (ui/ChatsTab.tsx).
+        <ChatsTab width={win.width} activeChat={activeChat} renderChat={chatAnsicht} liste={listenAnsicht} />
       ) : (
         <PluginsTabView
           pluginsTab={pluginsTab} onPickTab={setPluginsTab}
