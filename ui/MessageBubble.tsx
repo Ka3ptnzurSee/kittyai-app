@@ -207,6 +207,7 @@ function fmtChars(n: number): string {
 
 export function MessageBubble({
   item,
+  showActivity = true,
   chatId,
   isLast,
   isBusy,
@@ -221,6 +222,8 @@ export function MessageBubble({
   onBranch,
 }: {
   item: Msg;
+  /** Einstellung "Werkzeug-Schritte anzeigen" (Sprint S10); false = Karten aus. */
+  showActivity?: boolean;
   /** Nur für die Persistenz des Aufklapp-Zustands (pro Chat + Message-ID). */
   chatId?: string;
   isLast: boolean;
@@ -432,7 +435,7 @@ export function MessageBubble({
       {item.images && item.images.length > 0 ? (
         item.images.map((img, i) => <MessageImage key={i} uri={img.uri} />)
       ) : null}
-      {activity.length > 0 ? (
+      {showActivity && activity.length > 0 ? (
         <ActivityList activity={activity} />
       ) : null}
       {item.permissions && item.permissions.length > 0 ? (

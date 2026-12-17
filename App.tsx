@@ -517,6 +517,9 @@ export default function App() {
   // Modell-Menü
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // Anzeige-Einstellungen (Sprint S10): Tool-Karten ("Werkzeug-Schritte") und
+  // Denk-Block kommen aus /api/settings — vorher waren die Schalter tote Regler.
+  const [uiSettings, setUiSettings] = useState<{ showActivity: boolean; showThinking: boolean }>({ showActivity: true, showThinking: true });
   const win = useWindowDimensions();
   // Modell-Sheet: mit 31 Eintraegen laeuft die Liste sonst oben aus dem Bild
   // (Sheet haengt an flex-end, kein Scroll) — PRO/FLASH waren nicht erreichbar.
@@ -1023,6 +1026,19 @@ export default function App() {
     const secure = eigenerOrigin;
     return { "Content-Type": "application/json", ...(apiToken && secure ? { "X-API-Token": apiToken } : {}) };
   }, [serverUrl, apiToken]);
+
+  // Anzeige-Einstellungen laden (Start + nach Umschalten im Einstellungsblatt).
+  const loadUiSettings = useCallback(() => {
+    const base = serverUrl.replace(/\/+$/, "");
+    fetch(`${base}/api/settings`, { headers: authHeaders() })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: any) => {
+        const st = d?.settings;
+        if (st) setUiSettings({ showActivity: st.showActivity !== false, showThinking: st.showThinking !== false });
+      })
+      .catch(() => { /* Netz weg → Standard: alles an */ });
+  }, [serverUrl, authHeaders]);
+  useEffect(() => { loadUiSettings(); }, [loadUiSettings]);
 
 
   // Projektliste + Zuordnungen laden (S6). Neue Zuordnung gibt es in den Einstellungen
@@ -4848,6 +4864,7 @@ export default function App() {
     return (
       <MessageBubble
         item={item}
+        showActivity={uiSettings.showActivity}
         chatId={activeChat?.id}
         isLast={isLast}
         isBusy={isThisChatBusy}
@@ -5443,7 +5460,7 @@ export default function App() {
               // Denk-/Statusblock unter der letzten Nachricht.
               ListHeaderComponent={
                 isThisChatBusy ? (
-                  thisThinking ? (
+                  thisThinking && uiSettings.showThinking ? (
                     <ThinkingBlock text={thisThinking} />
                   ) : (
                     <View style={styles.thinking}>
@@ -5987,7 +6004,7 @@ export default function App() {
       )}
 
       {/* Modell-Auswahl (Bottom-Sheet) */}
-      <SettingsSheet visible={settingsOpen} onClose={() => setSettingsOpen(false)} serverUrl={serverUrl} authHeaders={authHeaders} chatId={activeChatId} />
+      <SettingsSheet visible={settingsOpen} onClose={() => setSettingsOpen(false)} serverUrl={serverUrl} authHeaders={authHeaders} chatId={activeChatId} onSettings={(st) => setUiSettings({ showActivity: st.showActivity !== false, showThinking: st.showThinking !== false })} />
 
       <Modal visible={modelMenuOpen} transparent animationType="fade" onRequestClose={() => setModelMenuOpen(false)}>
         <Pressable style={styles.sheetBackdrop} onPress={() => setModelMenuOpen(false)} accessibilityRole="button" accessibilityLabel="Modell-Menü schließen">

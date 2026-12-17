@@ -5,7 +5,7 @@
  * Bewusst nur die Schluessel, die KittyAI wirklich benutzt (siehe
  * server/routes/settings.js SETTINGS_DEFAULTS) — keine toten Regler.
  */
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Modal, ScrollView, Switch, Text, View } from "react-native";
 import { Ionicons } from "../icons";
 import { colors } from "../theme";
@@ -20,7 +20,6 @@ export type KittySettings = {
   showActivity: boolean;
   showThinking: boolean;
   memoryEnabled: boolean;
-  autoMode: boolean;
   compactAuto: boolean;
 };
 
@@ -28,7 +27,6 @@ const TOGGLES: { key: keyof KittySettings; label: string; hint: string }[] = [
   { key: "showActivity", label: "Werkzeug-Schritte anzeigen", hint: "Karten mit Tool-Aufrufen unter der Antwort" },
   { key: "showThinking", label: "Denk-Block anzeigen", hint: "„Ns nachgedacht“ — Laufzeit des Modells" },
   { key: "memoryEnabled", label: "Persönliches Gedächtnis", hint: "Gespeichertes Wissen in Antworten einbeziehen" },
-  { key: "autoMode", label: "Auto-Modus für neue Chats", hint: "Kitty arbeitet selbstständig weiter, bis das Ziel erreicht ist" },
   { key: "compactAuto", label: "Lange Verläufe automatisch verdichten", hint: "Fasst alte Nachrichten zusammen statt sie zu löschen" },
 ];
 
@@ -38,12 +36,15 @@ export function SettingsSheet({
   serverUrl,
   authHeaders,
   chatId,
+  onSettings,
 }: {
   visible: boolean;
   onClose: () => void;
   serverUrl: string;
   authHeaders: () => Record<string, string>;
   chatId?: string | null;
+  /** Meldet den neuen Stand an die App (Anzeige-Toggles wirken sofort). */
+  onSettings?: (settings: KittySettings) => void;
 }) {
   const [settings, setSettings] = useState<KittySettings | null>(null);
   const [error, setError] = useState("");
@@ -57,10 +58,14 @@ export function SettingsSheet({
     const base = serverUrl.replace(/\/+$/, "");
     fetch(`${base}/api/settings`, { headers: authHeaders() })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then((d: any) => { if (alive && d?.settings) setSettings(d.settings as KittySettings); })
+      .then((d: any) => { if (alive && d?.settings) { setSettings(d.settings as KittySettings); onSettingsRef.current?.(d.settings as KittySettings); } })
       .catch((e) => { if (alive) setError(`Einstellungen nicht ladbar (${e?.message || "Netz"})`); });
     return () => { alive = false; };
+    // onSettings absichtlich nicht in den Deps: sonst Neuladen bei jedem Render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, serverUrl, authHeaders]);
+  const onSettingsRef = useRef(onSettings);
+  onSettingsRef.current = onSettings;
 
   async function patch(patch: Partial<KittySettings>) {
     if (!settings || busy) return;
@@ -76,7 +81,7 @@ export function SettingsSheet({
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const d: any = await res.json();
-      if (d?.settings) setSettings(d.settings as KittySettings);
+      if (d?.settings) { setSettings(d.settings as KittySettings); onSettingsRef.current?.(d.settings as KittySettings); }
     } catch {
       setSettings(before); // nicht anzeigen, was der Server nicht kennt
       setError("Speichern fehlgeschlagen — Wert zurückgenommen");
@@ -98,7 +103,7 @@ export function SettingsSheet({
                 <View style={styles.settingRow}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.settingLabel}>Sprache</Text>
-                    <Text style={styles.settingHint}>Antworten und Oberfläche</Text>
+                    <Text style={styles.settingHint}>Antwortsprache des Modells (Deutsch/Englisch)</Text>
                   </View>
                   {(["de", "en"] as const).map((lang) => (
                     <Pressable
