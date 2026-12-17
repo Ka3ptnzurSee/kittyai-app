@@ -1875,7 +1875,7 @@ export function normalizeSettings(raw: any): KittySettings | null {
   const bool = (v: any, fallback: boolean) => (typeof v === "boolean" ? v : fallback);
   return {
     language: raw.language === "en" ? "en" : "de",
-    voice: typeof raw.voice === "string" ? raw.voice : "",
+    voice: typeof raw.voice === "string" ? raw.voice : "de-DE",
     defaultModel: typeof raw.defaultModel === "string" ? raw.defaultModel : "",
     showActivity: bool(raw.showActivity, true),
     showThinking: bool(raw.showThinking, true),

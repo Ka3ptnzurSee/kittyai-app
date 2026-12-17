@@ -43,6 +43,7 @@ export function SettingsSheet({
   const [settings, setSettings] = useState<KittySettings | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [projectsOpen, setProjectsOpen] = useState(false);
   const onSettingsRef = useRef(onSettings);
   useEffect(() => { onSettingsRef.current = onSettings; }, [onSettings]);
@@ -67,27 +68,29 @@ export function SettingsSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, serverUrl, authHeaders]);
 
-  async function patch(patch: Partial<KittySettings>) {
-    if (!settings || busy) return;
+  async function patch(next: Partial<KittySettings>) {
+    if (!settings || busyRef.current) return;
+    busyRef.current = true;
     const before = settings;
-    setSettings({ ...settings, ...patch });
+    setSettings({ ...settings, ...next });
     setBusy(true);
     try {
       const base = serverUrl.replace(/\/+$/, "");
       const res = await fetch(`${base}/api/settings`, {
         method: "PATCH",
         headers: { ...authHeaders(), "Content-Type": "application/json" },
-        body: JSON.stringify(patch),
+        body: JSON.stringify(next),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const d: any = await res.json();
       const safe = normalizeSettings(d?.settings);
       setError("");
       if (safe) { setSettings(safe); onSettingsRef.current?.(safe); }
-    } catch {
+    } catch (e: any) {
       setSettings(before); // nicht anzeigen, was der Server nicht kennt
-      setError("Speichern fehlgeschlagen — Wert zurückgenommen");
+      setError(`Speichern fehlgeschlagen (${e?.message || "Netz"}) — Wert zurückgenommen`);
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
@@ -95,8 +98,8 @@ export function SettingsSheet({
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <Pressable style={styles.sheetBackdrop} onPress={onClose} accessibilityRole="button" accessibilityLabel="Einstellungen schließen">
-        <Pressable style={styles.attachSheet} onPress={() => {}} accessibilityElementsHidden>
-          <View style={styles.attachSheetHandle} />
+        <Pressable style={styles.attachSheet} onPress={() => {}}>
+          <View style={styles.attachSheetHandle} importantForAccessibility="no-hide-descendants" />
           <Text style={styles.attachSheetTitle}>Einstellungen</Text>
           {error ? <Text style={styles.pairError}>{error}</Text> : null}
           <ScrollView showsVerticalScrollIndicator style={{ maxHeight: 420 }}>
@@ -111,6 +114,7 @@ export function SettingsSheet({
                     <Pressable
                       key={lang}
                       onPress={() => void patch({ language: lang })}
+                      disabled={busy}
                       style={[styles.srcFilterChip, settings.language === lang && styles.srcFilterChipActive]}
                       accessibilityRole="button"
                       accessibilityLabel={`Sprache ${lang === "de" ? "Deutsch" : "Englisch"}`}
@@ -129,6 +133,7 @@ export function SettingsSheet({
                     </View>
                     <Switch
                       value={!!settings[t.key]}
+                      disabled={busy}
                       onValueChange={(v) => void patch({ [t.key]: v } as Partial<KittySettings>)}
                       trackColor={{ false: colors.border, true: colors.accent }}
                     />
@@ -169,7 +174,7 @@ export function SettingsSheet({
               <Text style={styles.settingHint}>{error ? "" : "Lädt …"}</Text>
             )}
             <Text style={styles.settingHint}>
-              {`Version ${Constants.expoConfig?.version || "?"}+${Platform.OS === "ios" ? Constants.expoConfig?.ios?.buildNumber : Constants.expoConfig?.android?.versionCode || "?"}`}
+              {`Version ${Constants.expoConfig?.version || "?"}+${(Platform.OS === "ios" ? Constants.expoConfig?.ios?.buildNumber : Constants.expoConfig?.android?.versionCode) || "?"}`}
             </Text>
           </ScrollView>
           <Pressable onPress={onClose} style={styles.pairButton} accessibilityRole="button" accessibilityLabel="Fertig">

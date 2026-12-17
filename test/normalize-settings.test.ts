@@ -30,7 +30,7 @@ test("fehlende Felder fallen auf die Standardwerte zurueck", () => {
   const s = normalizeSettings({});
   assert.deepEqual(s, {
     language: "de",
-    voice: "",
+    voice: "de-DE",
     defaultModel: "",
     showActivity: true,
     showThinking: true,
@@ -50,7 +50,7 @@ test("falsche Typen und fremde Sprache werden gebogen", () => {
     compactAuto: null,
   });
   assert.equal(s?.language, "de");
-  assert.equal(s?.voice, "");
+  assert.equal(s?.voice, "de-DE");
   assert.equal(s?.defaultModel, "");
   assert.equal(s?.showActivity, true);
   assert.equal(s?.showThinking, true);
