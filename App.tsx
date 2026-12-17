@@ -20,7 +20,6 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  TextStyle,
   View,
   useWindowDimensions,
 } from "react-native";
@@ -30,7 +29,6 @@ import VoiceMode from "./VoiceMode";
 import { openTokenGate, setGateToken } from "./tokenGate";
 import { CHAT_WINDOW_INIT, CHAT_WINDOW_MAX, CHAT_WINDOW_STEP, chatWindowHidden, chatWindowSlice, mirrorOffset, nextAutoWindow, nextManualWindow, shouldAutoLoadOlder } from "./lib";
 import { SPEECH_LANG, SPEECH_RESTART_MS, cleanForSpeech, speechErrorText, voiceHooks } from "./voice";
-import { turnLabel } from "./lib/elapsed";
 import { pollTurn } from "./resume";
 // Sprint S6: Entscheidung "Turn eines anderen Geraets anhaengen" (testbar in lib.ts).
 import { planCrossDeviceAttach, attachUrl } from "./lib";
@@ -42,7 +40,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as SecureStore from "./secureCompat";
 import * as AppleAuthentication from "expo-apple-authentication";
 import * as Clipboard from "expo-clipboard";
-import { secureGet, secureSet, SecureStoreError } from "./secureStore";
+import { secureSet, SecureStoreError } from "./secureStore";
 import Constants from "expo-constants";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
@@ -51,7 +49,7 @@ import LoginScreen from "./LoginScreen";
 import { preloadFonts } from "./fonts";
 import { perfAdd, perfEnd, perfStart, takePerfSamples, moduleStartedAt } from "./perf";
 import { ScrollPilot } from "./scrollPilot";
-import { Utf8Decoder, SseParser, argSummary, breakLongLines, breakUnbreakable, relativeTime, uid, cronLabel, presetCron, WEEKDAYS_DE, toolMeta, applyPermission, classifyError, isRetryable, deriveTitle, absoluteImageUri, setImageBaseUrl, tooTall, normalizeBlankRuns, stripDilFences, isBlankAiMessage, compactChatsForStorage, preferServerAttachments, shouldResumeLive, mergeServerTail, longestTurnText, turnTextOfLastTurn, collapseTurnBubbles, INCOMPLETE_TURN_HINT, TURN_SEGMENT_SEP, sanitizeLoadedMessages, stripErrorFlags, filterChatsBySource, chatSourceCounts, modelSections, modelSheetMaxHeight, type ModelOption, MAX_BUBBLE_PT, BUBBLE_PREVIEW_PT, COLLAPSED_HINT, shouldCollapseBubble, healTruncatedMessages, createOpenedRegistry, isRestartErrorKind, isRestartErrorText, RESTART_RELOAD_DELAYS_MS, type ChatSourceFilter, type CronPreset, type PermissionRequest, mergeServerChats, naechsteRemoteListe, remoteCachePayload, saubererChatTitel, saubereVorschau, saubererServerKey, istBreitLayout, splitListenBreite, type SyncChatLike, defaultSettings, normalizeSettings, overlayLocalSettings, settingsServerKeys, normalizeSources, fontScaleFor, keepUserTurnsBefore, type KittySettings } from "./lib";
+import { Utf8Decoder, SseParser, argSummary, breakLongLines, breakUnbreakable, relativeTime, uid, presetCron, toolMeta, applyPermission, classifyError, isRetryable, deriveTitle, setImageBaseUrl, tooTall, normalizeBlankRuns, compactChatsForStorage, preferServerAttachments, shouldResumeLive, mergeServerTail, longestTurnText, turnTextOfLastTurn, collapseTurnBubbles, INCOMPLETE_TURN_HINT, TURN_SEGMENT_SEP, sanitizeLoadedMessages, stripErrorFlags, filterChatsBySource, chatSourceCounts, modelSections, modelSheetMaxHeight, type ModelOption, MAX_BUBBLE_PT, BUBBLE_PREVIEW_PT, COLLAPSED_HINT, shouldCollapseBubble, healTruncatedMessages, createOpenedRegistry, isRestartErrorKind, isRestartErrorText, RESTART_RELOAD_DELAYS_MS, type ChatSourceFilter, type CronPreset, type PermissionRequest, mergeServerChats, naechsteRemoteListe, remoteCachePayload, saubererChatTitel, saubereVorschau, saubererServerKey, istBreitLayout, splitListenBreite, type SyncChatLike, defaultSettings, normalizeSettings, overlayLocalSettings, settingsServerKeys, normalizeSources, fontScaleFor, keepUserTurnsBefore, type KittySettings } from "./lib";
 import { Dil, DilBereich, DilRichText } from "./Dil";
 import { SichererBlock } from "./SichererBlock";
 import { aiFontFamily, colors, monoFontFamily, oaicolors, uiFontFamily } from "./theme";
@@ -66,7 +64,7 @@ import { installGlobalErrorHandlers } from "./crashHandler";
 // Sprint S8: Typen, Konstanten, reine Helfer und eigenstaendige Anzeige-Bausteine
 // liegen in eigenen Modulen (unveraendert uebernommen, nur verschoben).
 import type { Activity, Msg, ChatSource, Chat, Folder, Connector, ConnectedPlatform, SkillMeta, AgentMeta, WorkflowMeta, TurnState, Task, Schedule } from "./lib/appTypes";
-import { TOKEN_KEY, CHATS_KEY, FOLDERS_KEY, CWD_KEY, STREAM_STATE_KEY, ENDLOS_POLL_MAX, TURN_TOOL_LINES_KEY, CHAT_FILTER_KEY, CHATS_ENC_KEY, REMOTE_CHATS_KEY, FOLDERS_ENC_KEY, STREAM_TIMEOUT_MS, STREAM_STALL_MS, RESUME_POLL_MS, MAX_REPLY_CHARS, MAX_BUFFER_CHARS, MAX_THINKING_CHARS, MAX_TITLE_CHARS, MAX_FOLDER_NAME_CHARS, MAX_FOLDER_DESC_CHARS, StreamInterrupted, BackgroundDetached, StaleFailureDetached, CHAT_MODEL_OPTIONS, PLUGIN_TABS, SCHEDULE_PRESETS } from "./lib/appConst";
+import { TOKEN_KEY, CHATS_KEY, FOLDERS_KEY, CWD_KEY, STREAM_STATE_KEY, ENDLOS_POLL_MAX, TURN_TOOL_LINES_KEY, CHAT_FILTER_KEY, CHATS_ENC_KEY, REMOTE_CHATS_KEY, FOLDERS_ENC_KEY, STREAM_TIMEOUT_MS, STREAM_STALL_MS, RESUME_POLL_MS, MAX_REPLY_CHARS, MAX_BUFFER_CHARS, MAX_THINKING_CHARS, MAX_FOLDER_NAME_CHARS, MAX_FOLDER_DESC_CHARS, StreamInterrupted, BackgroundDetached, StaleFailureDetached, CHAT_MODEL_OPTIONS, PLUGIN_TABS } from "./lib/appConst";
 import { detectBase, resolveImageList, resolveAttachments, isEmptyAi, secureGetWithRetry, fmtTokens, fmtUsd } from "./lib/appHelpers";
 import { ElapsedLabel, CompactionBar, ThinkingBlock } from "./ui/InfoBlocks";
 import { ChatMenuSheet, MoreSheet, ModelSheet } from "./ui/ChatSheets";
