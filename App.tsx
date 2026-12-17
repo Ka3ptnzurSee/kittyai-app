@@ -64,15 +64,13 @@ import { MoreSheet, ModelSheet } from "./ui/ChatSheets";
 // (ui/ChatModals.tsx) — der Zustand bleibt hier, dort ist nur die Verdrahtung.
 import { ChatModals, type ChatFolderModal } from "./ui/ChatModals";
 import { PluginsTabView } from "./ui/PluginsTabView";
+import { ChatScreen } from "./ui/ChatScreen";
 import { PairGateModal } from "./ui/PairGate";
-// Sprint S8 Runde 2: Kopfzeile, Chatliste, Nachrichtenliste, Baender und Composer
-// liegen als eigene Komponenten in ui/ (unveraendert uebernommen, nur verschoben).
+// Sprint S8 Runde 2: Kopfzeile und Chatliste liegen als eigene Komponenten in ui/
+// (unveraendert uebernommen, nur verschoben). Nachrichtenliste, Baender und Composer
+// haengen seit Runde 3 zusammen in ui/ChatScreen.tsx.
 import { AppHeader } from "./ui/AppHeader";
 import { ChatList } from "./ui/ChatList";
-import { ChatMessageList } from "./ui/ChatMessageList";
-import { Composer } from "./ui/Composer";
-import { ThinkingHeader } from "./ui/ThinkingHeader";
-import { FolderSuggestionBanner, ReadOnlyBanner } from "./ui/ChatBanners";
 
 // Fehlerklassifikation & Titelableitung leben jetzt in ./lib (testbar).
 
@@ -5039,88 +5037,50 @@ export default function App() {
   const breit = istBreitLayout(win.width);
   const splitBreite = splitListenBreite(win.width);
   const chatAnsicht = (chat: Chat) => (
-    <>
-      <ChatMessageList
-        chatId={chat.id}
-        listRef={listRef}
-        data={listData}
-        renderItem={(p) => (
+    <ChatScreen
+      chat={chat}
+      liste={{
+        listRef, data: listData, hiddenMessages, chatWindow, pilot,
+        maxScrollRef, viewportRef, autoOlderRef, paintStartRef, paintReportedRef,
+        refreshingChat,
+        renderItem: (p) => (
           <SichererBlock bereich="nachricht" kompakt resetKey={p.item.id}>
             {renderMessage(p)}
           </SichererBlock>
-        )}
-        hiddenMessages={hiddenMessages}
-        chatWindow={chatWindow}
-        onLoadOlder={() => setChatWindow((w) => nextManualWindow(w, chat.messages.length))}
-        onAutoLoadOlder={() => setChatWindow((w) => nextAutoWindow(w))}
-        refreshingChat={refreshingChat}
-        onRefresh={() => { void refreshActiveChat(); }}
-        pilot={pilot}
-        maxScrollRef={maxScrollRef}
-        viewportRef={viewportRef}
-        autoOlderRef={autoOlderRef}
-        paintStartRef={paintStartRef}
-        paintReportedRef={paintReportedRef}
-        onPaintReported={(ms) => reportChatPaint(ms, visibleMessages.length, hiddenMessages)}
-        headerComponent={
-          <ThinkingHeader
-            busy={isThisChatBusy}
-            thinking={thisThinking}
-            showThinking={uiSettings.showThinking}
-            status={thisStatus}
-            listening={listening}
-            startedAt={thisTurnStartedAt}
-            waitMs={thisTurnWaitMs}
-            queued={thisTurnQueued}
-          />
-        }
-        onSuggestion={(s) => send(s)}
-      />
-
-      <FolderSuggestionBanner
-        suggestion={folderSuggestion}
-        activeChatId={activeChatId}
-        onAccept={(chatId, folderId) => assignChatToFolder(chatId, folderId)}
-        onDismiss={() => setFolderSuggestion(null)}
-      />
-
-      <ReadOnlyBanner chat={chat} onFork={(c) => forkReadOnlyChat(c)} />
-
-      <Composer
-        chatId={activeChatId}
-        readOnly={!!chat.readOnly}
-        busy={isThisChatBusy}
-        replyingTo={replyingTo}
-        onCancelReply={() => setReplyingTo(null)}
-        pendingImages={pendingImages}
-        pendingFiles={pendingFiles}
-        pendingDocuments={pendingDocuments}
-        onClearAttachments={clearPendingAttachments}
-        attachOpen={attachOpen}
-        onToggleAttach={() => setAttachOpen((o) => !o)}
-        onOpenAttach={() => setAttachOpen(true)}
-        onCloseAttach={() => setAttachOpen(false)}
-        onDismissAttach={runPendingAttachAction}
-        onPickImage={() => presentAfterSheet(() => { void pickImage(); })}
-        onPickCamera={() => presentAfterSheet(() => { void pickCameraImage(); })}
-        onPickFile={() => presentAfterSheet(() => { void pickFile(); })}
-        onGenerateImage={() => presentAfterSheet(() => { void generateImageInChat(); })}
-        onOpenVoice={() => setVoiceOpen(true)}
-        projectsList={projectsList}
-        chatProjects={chatProjects}
-        onSetProject={(chatId, projectId) => { void setChatProject(chatId, projectId); }}
-        input={input}
-        onChangeInput={setInput}
-        fontScale={fontScale}
-        sendOnEnter={uiSettings.sendOnEnter}
-        onSend={() => send()}
-        onAbort={() => abort(activeChatId || undefined)}
-        listening={listening}
-        onToggleMic={toggleMic}
-        micPulse={micPulse}
-        sendScale={sendScale}
-      />
-    </>
+        ),
+        onLoadOlder: () => setChatWindow((w) => nextManualWindow(w, chat.messages.length)),
+        onAutoLoadOlder: () => setChatWindow((w) => nextAutoWindow(w)),
+        onRefresh: () => { void refreshActiveChat(); },
+        onPaintReported: (ms) => reportChatPaint(ms, visibleMessages.length, hiddenMessages),
+        onSuggestion: (s) => send(s),
+      }}
+      denken={{
+        busy: isThisChatBusy, thinking: thisThinking, showThinking: uiSettings.showThinking,
+        status: thisStatus, listening, startedAt: thisTurnStartedAt, waitMs: thisTurnWaitMs,
+        queued: thisTurnQueued,
+      }}
+      folderSuggestion={folderSuggestion} activeChatId={activeChatId}
+      onAcceptFolderSuggestion={(chatId, folderId) => assignChatToFolder(chatId, folderId)}
+      onDismissFolderSuggestion={() => setFolderSuggestion(null)}
+      onFork={(c) => forkReadOnlyChat(c)}
+      eingabe={{
+        busy: isThisChatBusy, replyingTo, onCancelReply: () => setReplyingTo(null),
+        pendingImages, pendingFiles, pendingDocuments, onClearAttachments: clearPendingAttachments,
+        attachOpen, onToggleAttach: () => setAttachOpen((o) => !o),
+        onOpenAttach: () => setAttachOpen(true), onCloseAttach: () => setAttachOpen(false),
+        onDismissAttach: runPendingAttachAction,
+        onPickImage: () => presentAfterSheet(() => { void pickImage(); }),
+        onPickCamera: () => presentAfterSheet(() => { void pickCameraImage(); }),
+        onPickFile: () => presentAfterSheet(() => { void pickFile(); }),
+        onGenerateImage: () => presentAfterSheet(() => { void generateImageInChat(); }),
+        onOpenVoice: () => setVoiceOpen(true),
+        projectsList, chatProjects,
+        onSetProject: (chatId, projectId) => { void setChatProject(chatId, projectId); },
+        input, onChangeInput: setInput, fontScale, sendOnEnter: uiSettings.sendOnEnter,
+        onSend: () => send(), onAbort: () => abort(activeChatId || undefined),
+        listening, onToggleMic: toggleMic, micPulse, sendScale,
+      }}
+    />
   );
   const listenAnsicht = (
     <ChatList
