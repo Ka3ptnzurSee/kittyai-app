@@ -1,0 +1,115 @@
+// Sprint S8 Runde 3: die Shell-Sheets (Einstellungen, "…"-Menue, Modellwahl).
+//
+// Die Sheets selbst liegen in ui/SettingsSheet.tsx und ui/ChatSheets.tsx; hier ist
+// nur die Verdrahtung. Der Zustand bleibt in App.tsx und kommt als Props herein —
+// kein eigener State, keine Effekte, keine Stile (alles aus styles.ts), kein Import
+// aus App.tsx.
+import type { KittySettings, ModelOption } from "../lib";
+import { MoreSheet, ModelSheet } from "./ChatSheets";
+import { SettingsSheet } from "./SettingsSheet";
+
+/** Denkstufen-Text kommt aus App.tsx, die Stufe selbst ist ein Einstellungswert. */
+type Denkstufe = KittySettings["thinkingEffort"];
+
+export type ShellModalsProps = {
+  // Einstellungen (Anzeige, Schrift, Haptik, TTS …)
+  settingsVisible: boolean;
+  onCloseSettings: () => void;
+  serverUrl: string;
+  authHeaders: () => Record<string, string>;
+  activeChatId: string | null;
+  /** Meldet den neuen Stand an die App (Anzeige-Regler wirken sofort). */
+  onSettings: (settings: KittySettings) => void;
+
+  // "…"-Menue (buendelt Vorlesen, Einstellungen, Denkstufe, Verbrauch, Handoff, Loeschen)
+  moreVisible: boolean;
+  onCloseMore: () => void;
+  chatAktiv: boolean;
+  speak: boolean;
+  onToggleSpeak: () => void;
+  onOpenSettings: () => void;
+  thinkingEffort: Denkstufe;
+  efforts: readonly (readonly [Denkstufe, string])[];
+  onSetThinkingEffort: (stufe: Denkstufe) => void;
+  onRefreshUsage: () => void;
+  /** Fertig formatierte Verbrauchszeile (Text entsteht in App.tsx). */
+  verbrauchsZeile: string;
+  onHandoff: () => void;
+  onDeleteChat: () => void;
+
+  // Modellwahl
+  modelVisible: boolean;
+  onCloseModel: () => void;
+  modelSections: { title: string; items: ModelOption[] }[];
+  activeModel: string;
+  onPickModel: (key: string) => void;
+  modelMaxHeight: number;
+};
+
+/** Einstellungen, "…"-Menue und Modellwahl — die drei Sheets der Kopfzeile. */
+export function ShellModals({
+  settingsVisible,
+  onCloseSettings,
+  serverUrl,
+  authHeaders,
+  activeChatId,
+  onSettings,
+  moreVisible,
+  onCloseMore,
+  chatAktiv,
+  speak,
+  onToggleSpeak,
+  onOpenSettings,
+  thinkingEffort,
+  efforts,
+  onSetThinkingEffort,
+  onRefreshUsage,
+  verbrauchsZeile,
+  onHandoff,
+  onDeleteChat,
+  modelVisible,
+  onCloseModel,
+  modelSections,
+  activeModel,
+  onPickModel,
+  modelMaxHeight,
+}: ShellModalsProps) {
+  return (
+    <>
+      <SettingsSheet
+        visible={settingsVisible}
+        onClose={onCloseSettings}
+        serverUrl={serverUrl}
+        authHeaders={authHeaders}
+        chatId={activeChatId}
+        onSettings={onSettings}
+      />
+
+      {/* S7: "…"-Menue — buendelt die frueheren Kopfzeilen-Knoepfe wie bei ChatGPT. */}
+      <MoreSheet
+        visible={moreVisible}
+        onClose={onCloseMore}
+        chatAktiv={chatAktiv}
+        speak={speak}
+        onToggleSpeak={onToggleSpeak}
+        onOpenSettings={onOpenSettings}
+        thinkingEffort={thinkingEffort}
+        efforts={efforts}
+        onSetThinkingEffort={onSetThinkingEffort}
+        onRefreshUsage={onRefreshUsage}
+        verbrauchsZeile={verbrauchsZeile}
+        onHandoff={onHandoff}
+        onDeleteChat={onDeleteChat}
+      />
+
+      <ModelSheet
+        visible={modelVisible}
+        onClose={onCloseModel}
+        sections={modelSections}
+        activeModel={activeModel}
+        onPick={onPickModel}
+        maxHeight={modelMaxHeight}
+      />
+    </>
+  );
+}

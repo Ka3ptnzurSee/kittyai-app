@@ -38,7 +38,6 @@ import Constants from "expo-constants";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
 import { Ionicons, preloadIcons } from "./icons";
-import LoginScreen from "./LoginScreen";
 import { preloadFonts } from "./fonts";
 import { perfAdd, perfEnd, perfStart, takePerfSamples, moduleStartedAt } from "./perf";
 import { ScrollPilot } from "./scrollPilot";
@@ -51,7 +50,6 @@ import { buildIndex, matchingChatIds } from "./searchIndex";
 import { RehaTab } from "./RehaTab";
 import { ActivityList, AttachThumb, MessageBubble, MessageImage, PermissionCard, StreamingCursor, ToolCard } from "./ui/MessageBubble";
 import { styles } from "./styles";
-import { SettingsSheet } from "./ui/SettingsSheet";
 import { UiPrefsProvider } from "./ui/UiPrefs";
 import { installGlobalErrorHandlers } from "./crashHandler";
 // Sprint S8: Typen, Konstanten, reine Helfer und eigenstaendige Anzeige-Bausteine
@@ -59,13 +57,15 @@ import { installGlobalErrorHandlers } from "./crashHandler";
 import type { Activity, Msg, ChatSource, Chat, Folder, Connector, ConnectedPlatform, SkillMeta, AgentMeta, WorkflowMeta, TurnState, Task, Schedule } from "./lib/appTypes";
 import { TOKEN_KEY, CHATS_KEY, FOLDERS_KEY, CWD_KEY, STREAM_STATE_KEY, ENDLOS_POLL_MAX, TURN_TOOL_LINES_KEY, CHAT_FILTER_KEY, CHATS_ENC_KEY, REMOTE_CHATS_KEY, FOLDERS_ENC_KEY, STREAM_TIMEOUT_MS, STREAM_STALL_MS, RESUME_POLL_MS, MAX_REPLY_CHARS, MAX_BUFFER_CHARS, MAX_THINKING_CHARS, MAX_FOLDER_NAME_CHARS, MAX_FOLDER_DESC_CHARS, StreamInterrupted, BackgroundDetached, StaleFailureDetached, CHAT_MODEL_OPTIONS } from "./lib/appConst";
 import { detectBase, resolveImageList, resolveAttachments, isEmptyAi, secureGetWithRetry, fmtTokens, fmtUsd } from "./lib/appHelpers";
-import { MoreSheet, ModelSheet } from "./ui/ChatSheets";
 // Sprint S8 Runde 3: Chat-Menue, Umbenennen und Ordner-Dialoge als eigene Komponenten
 // (ui/ChatModals.tsx) — der Zustand bleibt hier, dort ist nur die Verdrahtung.
 import { ChatModals, type ChatFolderModal } from "./ui/ChatModals";
 import { PluginsTabView } from "./ui/PluginsTabView";
 import { ChatScreen } from "./ui/ChatScreen";
-import { PairGateModal } from "./ui/PairGate";
+// Shell-Sheets (Einstellungen, "…"-Menue, Modellwahl) und Anmelde-Overlays
+// (Login-Browser, Geraete-Kopplung) — Zustand bleibt hier.
+import { ShellModals } from "./ui/ShellModals";
+import { AuthModals } from "./ui/AuthModals";
 // Sprint S8 Runde 2: Kopfzeile und Chatliste liegen als eigene Komponenten in ui/
 // (unveraendert uebernommen, nur verschoben). Nachrichtenliste, Baender und Composer
 // haengen seit Runde 3 zusammen in ui/ChatScreen.tsx.
@@ -5235,15 +5235,13 @@ export default function App() {
         onAssignFolder={(chatId, folderId) => assignChatToFolder(chatId, folderId)}
       />
 
-      <SettingsSheet visible={settingsOpen} onClose={() => setSettingsOpen(false)} serverUrl={serverUrl} authHeaders={authHeaders} chatId={activeChatId} onSettings={(st) => setUiSettings(st)} />
-
-      {/* S7: "…"-Menue — buendelt die frueheren Kopfzeilen-Knoepfe wie bei ChatGPT. */}
-      <MoreSheet
-        visible={moreOpen}
-        onClose={() => setMoreOpen(false)}
+      <ShellModals
+        settingsVisible={settingsOpen} onCloseSettings={() => setSettingsOpen(false)}
+        serverUrl={serverUrl} authHeaders={authHeaders} activeChatId={activeChatId}
+        onSettings={(st) => setUiSettings(st)}
+        moreVisible={moreOpen} onCloseMore={() => setMoreOpen(false)}
         chatAktiv={!!activeChatId && tab === "chats"}
-        speak={speak}
-        onToggleSpeak={() => setSpeak((x) => !x)}
+        speak={speak} onToggleSpeak={() => setSpeak((x) => !x)}
         onOpenSettings={() => setSettingsOpen(true)}
         thinkingEffort={uiSettings.thinkingEffort}
         efforts={[["low", "kurz"], ["high", "normal"], ["max", "ausführlich"]] as const}
@@ -5252,39 +5250,22 @@ export default function App() {
         verbrauchsZeile={verbrauchsZeile}
         onHandoff={() => { void handoffToNewChat(); }}
         onDeleteChat={() => { if (activeChatId) deleteChat(activeChatId); }}
+        modelVisible={modelMenuOpen} onCloseModel={() => setModelMenuOpen(false)}
+        modelSections={modelSectionsForSheet()} activeModel={activeModel}
+        onPickModel={(key) => setActiveModel(key)} modelMaxHeight={modelSheetMaxH}
       />
 
-      <ModelSheet
-        visible={modelMenuOpen}
-        onClose={() => setModelMenuOpen(false)}
-        sections={modelSectionsForSheet()}
-        activeModel={activeModel}
-        onPick={(key) => setActiveModel(key)}
-        maxHeight={modelSheetMaxH}
-      />
-
-      {/* Login-Screen: Remote-Browser (noVNC) fuer Connectoren */}
-      <LoginScreen
-        visible={!!loginSessionState}
-        title={loginSessionState ? `Anmelden: ${loginSessionState.title}` : ""}
-        url={loginSessionState ? loginSessionState.url : null}
-        busy={loginBusy}
-        status={loginStatus}
-        onFinish={finishLogin}
-        onCancel={cancelLogin}
-      />
-      {/* Geräte-Kopplung — erscheint ohne gültiges Geräte-Token */}
-      <PairGateModal
-        visible={pairGate}
-        name={pairName}
-        code={pairCode}
-        error={pairErr}
-        busy={pairBusy}
-        onChangeName={setPairName}
-        onChangeCode={setPairCode}
-        onSubmit={submitPairCode}
-        onApple={submitAppleLogin}
-        onSkip={() => setPairGate(false)}
+      <AuthModals
+        loginVisible={!!loginSessionState}
+        loginTitle={loginSessionState ? `Anmelden: ${loginSessionState.title}` : ""}
+        loginUrl={loginSessionState ? loginSessionState.url : null}
+        loginBusy={loginBusy} loginStatus={loginStatus}
+        onFinishLogin={finishLogin} onCancelLogin={cancelLogin}
+        pairVisible={pairGate} pairName={pairName} pairCode={pairCode}
+        pairError={pairErr} pairBusy={pairBusy}
+        onChangePairName={setPairName} onChangePairCode={setPairCode}
+        onSubmitPair={submitPairCode} onAppleLogin={submitAppleLogin}
+        onSkipPair={() => setPairGate(false)}
       />
     </SafeAreaView>
     </UiPrefsProvider>
