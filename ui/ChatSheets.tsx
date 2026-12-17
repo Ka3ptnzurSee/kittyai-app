@@ -95,6 +95,8 @@ export function MoreSheet({
   speak,
   onToggleSpeak,
   onOpenSettings,
+  autoMode,
+  onToggleAutoMode,
   thinkingEffort,
   efforts,
   onSetThinkingEffort,
@@ -109,6 +111,9 @@ export function MoreSheet({
   speak: boolean;
   onToggleSpeak: () => void;
   onOpenSettings: () => void;
+  /** Auto-Modus des offenen Chats (Server-Schalter, siehe AppHeader). */
+  autoMode: boolean;
+  onToggleAutoMode: () => void;
   thinkingEffort: Denkstufe;
   /** Zeilen der Denkstufe (low/high/max) — Text kommt aus App.tsx, hier nur die Darstellung. */
   efforts: readonly (readonly [Denkstufe, string])[];
@@ -139,6 +144,12 @@ export function MoreSheet({
             <Ionicons name={speak ? "volume-high-outline" : "volume-low-outline"} size={18} color={colors.text} />
             <Text style={styles.moreRowText}>Antworten vorlesen: {speak ? "an" : "aus"}</Text>
           </Pressable>
+          {chatAktiv ? (
+            <Pressable style={styles.moreRow} onPress={() => { onClose(); onToggleAutoMode(); }} accessibilityRole="button" accessibilityLabel={autoMode ? "Auto-Modus ausschalten" : "Auto-Modus einschalten"} accessibilityState={{ checked: autoMode }}>
+              <Ionicons name={autoMode ? "radio-button-on" : "radio-button-off"} size={18} color={autoMode ? colors.accent : colors.muted} />
+              <Text style={styles.moreRowText}>Auto-Modus: {autoMode ? "an" : "aus"}</Text>
+            </Pressable>
+          ) : null}
           <Pressable style={styles.moreRow} onPress={() => { onClose(); onOpenSettings(); }} accessibilityRole="button" accessibilityLabel="Einstellungen öffnen">
             <Ionicons name="settings-outline" size={18} color={colors.text} />
             <Text style={styles.moreRowText}>Einstellungen</Text>

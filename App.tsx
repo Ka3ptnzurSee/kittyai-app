@@ -56,6 +56,7 @@ import { detectBase, resolveImageList, resolveAttachments, isEmptyAi, secureGetW
 import { ChatModals } from "./ui/ChatModals";
 import type { FolderModalState } from "./ui/FolderSheets";
 import { PluginsTabView, type PluginsTabKey } from "./ui/PluginsTabView";
+import { PluginsModal } from "./ui/PluginsModal";
 import { ChatScreen } from "./ui/ChatScreen";
 import { ChatsTab } from "./ui/ChatsTab";
 // Shell-Sheets (Einstellungen, "…"-Menue, Modellwahl) und Anmelde-Overlays
@@ -81,7 +82,9 @@ Notifications.setNotificationHandler({
 });
 
 export default function App() {
-  const [tab, setTab] = useState<"chats" | "plugins" | "tasks" | "reha">("chats");
+  const [tab, setTab] = useState<"chats" | "reha">("chats");
+  // S11: Plugins & Connectoren liegen jetzt in den Einstellungen (eigenes Blatt).
+  const [pluginsOpen, setPluginsOpen] = useState(false);
   const [chats, setChats] = useState<Chat[]>([]);
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [input, setInput] = useState("");
@@ -2723,14 +2726,14 @@ export default function App() {
 
   // Aufgaben automatisch aktualisieren (Plugins → Tasks)
   useEffect(() => {
-    if (tab !== "plugins" || pluginsTab !== "tasks") return;
+    if (!pluginsOpen || pluginsTab !== "tasks") return;
     loadTasks();
     const t = setInterval(loadTasks, 4000);
     return () => {
       clearInterval(t);
       tasksAbortRef.current?.abort();
     };
-  }, [tab, pluginsTab, serverUrl, apiToken]);
+  }, [pluginsOpen, pluginsTab, serverUrl, apiToken]);
 
   // Plugins → Connectoren: Meta inkl. Plattform-Status laden. Der Plattform-Doctor
   // läuft serverseitig asynchron (TTL-Cache), deshalb pollen bis Daten da sind.
@@ -2739,7 +2742,7 @@ export default function App() {
   // stand) und nach MAX_POLLS aufhören, damit ein leerer/alter Server nicht dauerhaft
   // alle 8 s angefragt wird.
   useEffect(() => {
-    if (tab !== "plugins" || pluginsTab !== "connectors") return;
+    if (!pluginsOpen || pluginsTab !== "connectors") return;
     let cancelled = false;
     let polls = 0;
     const MAX_POLLS = 15; // 2 Minuten
@@ -2756,7 +2759,7 @@ export default function App() {
       cancelled = true;
       clearInterval(t);
     };
-  }, [tab, pluginsTab, serverUrl, apiToken]);
+  }, [pluginsOpen, pluginsTab, serverUrl, apiToken]);
 
   async function registerPush(url: string, tok?: string) {
     // Push-Token (sensibler Geräte-Credential) nur über HTTPS übertragen — UND nur an den
@@ -5151,19 +5154,21 @@ export default function App() {
       <TabsHeader
         items={[
           { key: "chats", label: "Chats", icon: "chatbubbles-outline" },
-          { key: "plugins", label: "Plugins", icon: "grid-outline" },
           { key: "reha", label: "Reha", icon: "fitness-outline" },
         ]}
-        value={tab === "plugins" ? "plugins" : tab === "reha" ? "reha" : "chats"}
+        value={tab === "reha" ? "reha" : "chats"}
         onChange={(k) => setTab(k)}
       />
 
       {tab === "reha" ? (
         <RehaTab serverUrl={serverUrl} authHeaders={authHeaders} />
-      ) : tab === "chats" ? (
+      ) : (
         // Breite Geraete zeigen Liste und Chat nebeneinander (ui/ChatsTab.tsx).
         <ChatsTab width={win.width} activeChat={activeChat} renderChat={chatAnsicht} liste={listenAnsicht} />
-      ) : (
+      )}
+
+      {/* S11: Plugins & Connectoren — frueher ein eigener Tab, jetzt aus den Einstellungen. */}
+      <PluginsModal visible={pluginsOpen} onClose={() => setPluginsOpen(false)}>
         <PluginsTabView
           pluginsTab={pluginsTab} onPickTab={setPluginsTab}
           taskInput={taskInput} onChangeTaskInput={setTaskInput} taskList={taskList}
@@ -5185,7 +5190,7 @@ export default function App() {
           onAddConnector={() => { void addConnector(); }}
           skills={meta.skills} agents={meta.agents} workflows={meta.workflows}
         />
-      )}
+      </PluginsModal>
 
       {/* S8: Chat-Menü, Umbenennen, Ordner-Dialoge — Verdrahtung in ui/ChatModals.tsx */}
       <ChatModals
@@ -5216,6 +5221,9 @@ export default function App() {
         chatAktiv={!!activeChatId && tab === "chats"}
         speak={speak} onToggleSpeak={() => setSpeak((x) => !x)}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenPlugins={() => setPluginsOpen(true)}
+        autoMode={autoMode}
+        onToggleAutoMode={() => { void toggleAutoMode(); }}
         thinkingEffort={uiSettings.thinkingEffort}
         efforts={[["low", "kurz"], ["high", "normal"], ["max", "ausführlich"]] as const}
         onSetThinkingEffort={(stufe) => speichereEinstellung({ thinkingEffort: stufe })}

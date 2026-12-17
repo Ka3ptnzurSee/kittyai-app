@@ -63,9 +63,10 @@ export function ToolCard({ a }: { a: Activity }) {
 // Werkzeug-Aktivität standardmäßig EINGEKLAPPT (nur „X Werkzeuge“-Zeile).
 // Verhindert große weiße Blöcke, wenn die Antwort nur aus Tool-Aufrufen besteht.
 export function ActivityList({ activity }: { activity: Activity[] }) {
-  // Werkzeug-Karten standardmaessig OFFEN (Wunsch 17.12.2026: "alle tools sichtbar"
-  // wie in der ChatGPT-App) — zuklappen geht per Tipp auf die Kopfzeile.
-  const [open, setOpen] = useState(true);
+  // Werkzeug-Karten standardmaessig ZUGEKLAPPT (Wunsch 18.12.2026): die Kopfzeile
+  // ("N Werkzeuge") bleibt sichtbar, Details erscheinen erst per Tipp. Vorher
+  // standen lange Tool-Listen dauerhaft aufgeklappt zwischen den Antworten.
+  const [open, setOpen] = useState(false);
   const hasError = activity.some((a) => a.status === "error");
   return (
     <View style={styles.activityWrap}>
