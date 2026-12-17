@@ -57,13 +57,14 @@ import { installGlobalErrorHandlers } from "./crashHandler";
 // Sprint S8: Typen, Konstanten, reine Helfer und eigenstaendige Anzeige-Bausteine
 // liegen in eigenen Modulen (unveraendert uebernommen, nur verschoben).
 import type { Activity, Msg, ChatSource, Chat, Folder, Connector, ConnectedPlatform, SkillMeta, AgentMeta, WorkflowMeta, TurnState, Task, Schedule } from "./lib/appTypes";
-import { TOKEN_KEY, CHATS_KEY, FOLDERS_KEY, CWD_KEY, STREAM_STATE_KEY, ENDLOS_POLL_MAX, TURN_TOOL_LINES_KEY, CHAT_FILTER_KEY, CHATS_ENC_KEY, REMOTE_CHATS_KEY, FOLDERS_ENC_KEY, STREAM_TIMEOUT_MS, STREAM_STALL_MS, RESUME_POLL_MS, MAX_REPLY_CHARS, MAX_BUFFER_CHARS, MAX_THINKING_CHARS, MAX_FOLDER_NAME_CHARS, MAX_FOLDER_DESC_CHARS, StreamInterrupted, BackgroundDetached, StaleFailureDetached, CHAT_MODEL_OPTIONS, PLUGIN_TABS } from "./lib/appConst";
+import { TOKEN_KEY, CHATS_KEY, FOLDERS_KEY, CWD_KEY, STREAM_STATE_KEY, ENDLOS_POLL_MAX, TURN_TOOL_LINES_KEY, CHAT_FILTER_KEY, CHATS_ENC_KEY, REMOTE_CHATS_KEY, FOLDERS_ENC_KEY, STREAM_TIMEOUT_MS, STREAM_STALL_MS, RESUME_POLL_MS, MAX_REPLY_CHARS, MAX_BUFFER_CHARS, MAX_THINKING_CHARS, MAX_FOLDER_NAME_CHARS, MAX_FOLDER_DESC_CHARS, StreamInterrupted, BackgroundDetached, StaleFailureDetached, CHAT_MODEL_OPTIONS } from "./lib/appConst";
 import { detectBase, resolveImageList, resolveAttachments, isEmptyAi, secureGetWithRetry, fmtTokens, fmtUsd } from "./lib/appHelpers";
-import { ChatMenuSheet, MoreSheet, ModelSheet } from "./ui/ChatSheets";
-import { RenameChatModal, FolderModal, AssignFolderSheet } from "./ui/FolderSheets";
+import { MoreSheet, ModelSheet } from "./ui/ChatSheets";
+// Sprint S8 Runde 3: Chat-Menue, Umbenennen und Ordner-Dialoge als eigene Komponenten
+// (ui/ChatModals.tsx) — der Zustand bleibt hier, dort ist nur die Verdrahtung.
+import { ChatModals, type ChatFolderModal } from "./ui/ChatModals";
+import { PluginsTabView } from "./ui/PluginsTabView";
 import { PairGateModal } from "./ui/PairGate";
-import { ConnectorsPanel, MetaList } from "./ui/PluginsPanel";
-import { TasksPanel } from "./ui/TasksPanel";
 // Sprint S8 Runde 2: Kopfzeile, Chatliste, Nachrichtenliste, Baender und Composer
 // liegen als eigene Komponenten in ui/ (unveraendert uebernommen, nur verschoben).
 import { AppHeader } from "./ui/AppHeader";
@@ -201,7 +202,7 @@ export default function App() {
   // Ordner/Projekte
   const [folders, setFolders] = useState<Folder[]>([]);
   const [folderFilter, setFolderFilter] = useState<string | null>(null);
-  const [folderModal, setFolderModal] = useState<{ mode: "create" | "rename" | "edit"; folderId?: string; parentId?: string | null } | null>(null);
+  const [folderModal, setFolderModal] = useState<ChatFolderModal>(null);
   const [folderInput, setFolderInput] = useState("");
   const [folderDescInput, setFolderDescInput] = useState("");
   const [assignChatId, setAssignChatId] = useState<string | null>(null);
@@ -5230,64 +5231,48 @@ export default function App() {
           listenAnsicht
         )
       ) : (
-        <>
-          <View style={styles.pluginsSubTabs}>
-            {PLUGIN_TABS.map((p) => (
-              <Pressable key={p.key} accessibilityRole="tab" accessibilityLabel={p.label} accessibilityState={{ selected: pluginsTab === p.key }} onPress={() => setPluginsTab(p.key)} style={[styles.pluginsSubTab, pluginsTab === p.key && styles.pluginsSubTabActive]}>
-                <Text style={[styles.pluginsSubTabText, pluginsTab === p.key && styles.pluginsSubTabTextActive]}>{p.label}</Text>
-              </Pressable>
-            ))}
-          </View>
-          {pluginsTab === "tasks" ? (
-          <TasksPanel
-            taskInput={taskInput}
-            onChangeTaskInput={setTaskInput}
-            taskList={taskList}
-            onAddTask={() => { void addTask(); }}
-            schedInput={schedInput}
-            onChangeSchedInput={setSchedInput}
-            schedPreset={schedPreset}
-            onChangeSchedPreset={setSchedPreset}
-            schedTime={schedTime}
-            onChangeSchedTime={setSchedTime}
-            schedDay={schedDay}
-            onChangeSchedDay={setSchedDay}
-            schedDom={schedDom}
-            onChangeSchedDom={setSchedDom}
-            schedCustomCron={schedCustomCron}
-            onChangeSchedCustomCron={setSchedCustomCron}
-            scheduleList={scheduleList}
-            onAddSchedule={() => { void addSchedule(); }}
-            onDeleteSchedule={(id) => { void deleteSchedule(id); }}
-          />
-          ) : (
-          <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
-            {pluginsTab === "connectors" ? (
-              <ConnectorsPanel
-                platforms={meta.platforms}
-                mcpConnectors={meta.connectors}
-                eigeneConnectors={connectorsList}
-                form={connectorForm}
-                onChangeForm={(patch) => setConnectorForm((f) => ({ ...f, ...patch }))}
-                loginBusy={loginBusy}
-                onLogin={(backend, name) => { void startLogin(backend, name); }}
-                onDeleteConnector={(id) => { void deleteConnector(id); }}
-                onAddConnector={() => { void addConnector(); }}
-              />
-            ) : pluginsTab === "skills" ? <MetaList list={meta.skills} title="Skills" /> : pluginsTab === "agents" ? <MetaList list={meta.agents} title="Agenten" /> : <MetaList list={meta.workflows} title="Workflows" />}
-          </ScrollView>
-          )}
-        </>
+        <PluginsTabView
+          pluginsTab={pluginsTab} onPickTab={setPluginsTab}
+          taskInput={taskInput} onChangeTaskInput={setTaskInput} taskList={taskList}
+          onAddTask={() => { void addTask(); }}
+          schedInput={schedInput} onChangeSchedInput={setSchedInput}
+          schedPreset={schedPreset} onChangeSchedPreset={setSchedPreset}
+          schedTime={schedTime} onChangeSchedTime={setSchedTime}
+          schedDay={schedDay} onChangeSchedDay={setSchedDay}
+          schedDom={schedDom} onChangeSchedDom={setSchedDom}
+          schedCustomCron={schedCustomCron} onChangeSchedCustomCron={setSchedCustomCron}
+          scheduleList={scheduleList} onAddSchedule={() => { void addSchedule(); }}
+          onDeleteSchedule={(id) => { void deleteSchedule(id); }}
+          platforms={meta.platforms} mcpConnectors={meta.connectors} eigeneConnectors={connectorsList}
+          connectorForm={connectorForm}
+          onChangeConnectorForm={(patch) => setConnectorForm((f) => ({ ...f, ...patch }))}
+          loginBusy={loginBusy}
+          onLogin={(backend, name) => { void startLogin(backend, name); }}
+          onDeleteConnector={(id) => { void deleteConnector(id); }}
+          onAddConnector={() => { void addConnector(); }}
+          skills={meta.skills} agents={meta.agents} workflows={meta.workflows}
+        />
       )}
 
-      {/* S7: Aktions-Menü einer Chat-Zeile (Anheften, Stern, Archiv, Umbenennen, Ordner, Löschen) */}
-      <ChatMenuSheet
-        chat={chatMenuId ? (chats.find((x) => x.id === chatMenuId) || remoteChats.find((x) => x.id === chatMenuId) || null) : null}
-        onClose={() => setChatMenuId(null)}
-        onMark={(chatId, mark, value) => { void setChatMark(chatId, mark, value); }}
-        onRename={(chatId, title) => { setRenameChatId(chatId); setRenameInput(title); }}
-        onAssignFolder={(chatId) => setAssignChatId(chatId)}
-        onDelete={(c) => (c.remote || c.readOnly ? deleteRemoteChat(c) : deleteChat(c.id))}
+      {/* S8: Chat-Menü, Umbenennen, Ordner-Dialoge — Verdrahtung in ui/ChatModals.tsx */}
+      <ChatModals
+        chatMenuChat={chatMenuId ? (chats.find((x) => x.id === chatMenuId) || remoteChats.find((x) => x.id === chatMenuId) || null) : null}
+        onCloseChatMenu={() => setChatMenuId(null)}
+        onMarkChat={(chatId, mark, value) => { void setChatMark(chatId, mark, value); }}
+        onStartRename={(chatId, title) => { setRenameChatId(chatId); setRenameInput(title); }}
+        onOpenAssignFolder={(chatId) => setAssignChatId(chatId)}
+        onDeleteChat={(c) => (c.remote || c.readOnly ? deleteRemoteChat(c) : deleteChat(c.id))}
+        renameVisible={!!renameChatId} renameValue={renameInput}
+        onChangeRename={setRenameInput} onCloseRename={() => setRenameChatId(null)}
+        onSaveRename={() => { if (renameChatId) patchChat(renameChatId, (c) => ({ ...c, titleManual: true, title: deriveTitle(renameInput) || c.title })); setRenameChatId(null); }}
+        folderModal={folderModal} folderName={folderInput} folderDescription={folderDescInput}
+        onChangeFolderName={setFolderInput} onChangeFolderDescription={setFolderDescInput}
+        onCloseFolder={() => setFolderModal(null)} onSaveFolder={submitFolder}
+        onCreateChildFolder={() => { if (folderModal?.folderId) openFolderModal("create", undefined, folderModal.folderId); }}
+        onDeleteFolder={() => { if (folderModal?.folderId) deleteFolder(folderModal.folderId); setFolderModal(null); }}
+        assignChatId={assignChatId} folders={folders}
+        onCloseAssignFolder={() => setAssignChatId(null)}
+        onAssignFolder={(chatId, folderId) => assignChatToFolder(chatId, folderId)}
       />
 
       <SettingsSheet visible={settingsOpen} onClose={() => setSettingsOpen(false)} serverUrl={serverUrl} authHeaders={authHeaders} chatId={activeChatId} onSettings={(st) => setUiSettings(st)} />
@@ -5318,35 +5303,6 @@ export default function App() {
         maxHeight={modelSheetMaxH}
       />
 
-      {/* Chat umbenennen */}
-      <RenameChatModal
-        visible={!!renameChatId}
-        value={renameInput}
-        onChange={setRenameInput}
-        onClose={() => setRenameChatId(null)}
-        onSave={() => { if (renameChatId) patchChat(renameChatId, (c) => ({ ...c, titleManual: true, title: deriveTitle(renameInput) || c.title })); setRenameChatId(null); }}
-      />
-
-      {/* Ordner anlegen/bearbeiten */}
-      <FolderModal
-        modal={folderModal}
-        name={folderInput}
-        description={folderDescInput}
-        onChangeName={setFolderInput}
-        onChangeDescription={setFolderDescInput}
-        onClose={() => setFolderModal(null)}
-        onSave={submitFolder}
-        onCreateChild={() => { if (folderModal?.folderId) openFolderModal("create", undefined, folderModal.folderId); }}
-        onDelete={() => { if (folderModal?.folderId) deleteFolder(folderModal.folderId); setFolderModal(null); }}
-      />
-
-      {/* Chat einem Ordner zuordnen */}
-      <AssignFolderSheet
-        chatId={assignChatId}
-        folders={folders}
-        onClose={() => setAssignChatId(null)}
-        onAssign={(chatId, folderId) => assignChatToFolder(chatId, folderId)}
-      />
       {/* Login-Screen: Remote-Browser (noVNC) fuer Connectoren */}
       <LoginScreen
         visible={!!loginSessionState}
