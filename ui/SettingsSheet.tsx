@@ -6,13 +6,12 @@
  * server/routes/settings.js SETTINGS_DEFAULTS) — keine toten Regler.
  */
 import React, { useEffect, useRef, useState } from "react";
-import { Modal, ScrollView, Switch, Text, View } from "react-native";
+import { Modal, Platform, ScrollView, Switch, Text, View } from "react-native";
 import { Ionicons } from "../icons";
 import { colors } from "../theme";
 import { styles } from "../styles";
 import { normalizeSettings, type KittySettings } from "../lib";
 import Constants from "expo-constants";
-import { Platform } from "react-native";
 import { Pressable } from "../components";
 import { ProjectsSection } from "./ProjectsSection";
 
