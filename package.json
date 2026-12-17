@@ -48,7 +48,7 @@
     "web": "expo start --web",
     "test": "node --experimental-strip-types --test",
     "build": "tsc --noEmit",
-    "build:web": "expo export -p web --output-dir ../server/web/app --clear && node scripts/schreibe-web-version.mjs"
+    "build:web": "EXPO_WEB_BASE_URL=/kittyai/web/app expo export -p web --output-dir ../server/web/app --clear && node scripts/schreibe-web-version.mjs"
   },
   "private": true
 }
