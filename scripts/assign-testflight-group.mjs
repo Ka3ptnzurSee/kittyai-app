@@ -122,8 +122,20 @@ async function main() {
   const all = groups.data || [];
   console.log(`  Gruppen: ${all.map((g) => `${g.attributes.name}${g.attributes.isInternalGroup ? " (intern)" : ""}`).join(", ") || "keine"}`);
 
-  const targets = internal.length ? internal : all.slice(0, 1);
-  if (!targets.length) throw new Error("keine Beta-Gruppe vorhanden");
+  // Interne Gruppen lehnt Apple bei der Zuweisung ab (422 ENTITY_UNPROCESSABLE
+  // "Builds cannot be assigned to this internal group") — interne Builds sind dort
+  // ohnehin automatisch drin. Deshalb nur AUSSEN-Gruppen zuweisen.
+  // Aussen-Gruppen nur auf ausdruecklichen Wunsch (ASSIGN_EXTERNAL=1): eine
+  // Zuweisung dorthin loest Apples externe Beta-Pruefung aus.
+  const extern = all.filter((g) => g.attributes.isInternalGroup !== true);
+  const targets = process.env.ASSIGN_EXTERNAL === "1" ? extern.slice(0, 1) : [];
+  if (internal.length) {
+    console.log(`  intern automatisch: ${internal.map((g) => g.attributes.name).join(", ")} (keine Zuweisung noetig)`);
+  }
+  if (!targets.length) {
+    console.log(`  fertig — keine Aussen-Gruppe zugewiesen`);
+    return;
+  }
   if (DRY) {
     console.log(`  würde ${ver} zuweisen an: ${targets.map((t) => t.attributes.name).join(", ")}`);
     return;
@@ -137,8 +149,8 @@ async function main() {
     } catch (e) {
       // 409/422 = Build hängt schon an dieser Gruppe (Apple liefert keinen eigenen Code
       // dafür, sondern "An app build can only be assigned to a beta group once").
-      if (/-> (409|422)/.test(e.message)) {
-        console.log(`  = ${ver} war bereits in ${g.attributes.name}`);
+      if (/-> (409|422)/.test(e.message) || /internal group/i.test(e.message)) {
+        console.log(`  = ${ver} war bereits in ${g.attributes.name} (oder interne Gruppe, automatisch enthalten)`);
         continue;
       }
       console.error(`  ! ${g.attributes.name}: ${e.message.slice(0, 160)}`);
