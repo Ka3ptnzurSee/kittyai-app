@@ -3133,31 +3133,39 @@ export default function App() {
       // Marken (Angeheftet/Stern/Archiv) kommen aus der ROHEN Server-Liste, weil
       // mergeServerChats archivierte lokale Chats aus r.chats herausfiltert — sonst
       // bliebe eine auf Gerät B gesetzte Archiv-Marke auf Gerät A unsichtbar.
-      const marken = new Map<string, { pinned?: boolean; starred?: boolean; archived?: boolean }>();
-      const markenKey = new Map<string, { pinned?: boolean; starred?: boolean; archived?: boolean }>();
+      type Marke = { pinned?: boolean; starred?: boolean; archived?: boolean };
+      const marken = new Map<string, Marke>();
+      const markenKey = new Map<string, Marke>();
+      let markeVorhanden = false;
       for (const roh of list) {
         const id = String(roh?.id ?? "").trim();
         const key = String(roh?.key ?? "").trim();
-        const m = {
+        const m: Marke = {
           pinned: typeof roh?.pinned === "boolean" ? roh.pinned : undefined,
           starred: typeof roh?.starred === "boolean" ? roh.starred : undefined,
           archived: typeof roh?.archived === "boolean" ? roh.archived : undefined,
         };
+        if (m.pinned === undefined && m.starred === undefined && m.archived === undefined) continue;
+        markeVorhanden = true;
         if (id) marken.set(id, m);
         if (key) markenKey.set(key, m);
       }
-      if (r.stats.bekannt > 0 || r.stats.titelUebernommen > 0 || marken.size > 0) {
+      if (r.stats.bekannt > 0 || r.stats.titelUebernommen > 0 || markeVorhanden) {
         const neu = new Map(r.chats.map((c) => [String(c.id), c]));
         setChats((prev) =>
           prev.map((c) => {
             const n = neu.get(String(c.id));
-            const m = marken.get(String(c.id)) || (c.serverKey ? markenKey.get(String(c.serverKey)) : undefined);
-            const pinned = m?.pinned ?? c.pinned;
-            const starred = m?.starred ?? c.starred;
-            const archived = m?.archived ?? c.archived;
             const titel = n?.title ?? c.title;
             const zeit = n?.updatedAt ?? c.updatedAt;
+            // Schluessel zuerst aufloesen: bei Key-Match (Server-id != lokale id) traegt
+            // erst der Merge den serverKey, und die Marken haengen an diesem Key.
             const key = n?.serverKey ?? c.serverKey;
+            const m = marken.get(String(c.id)) || (key ? markenKey.get(String(key)) : undefined);
+            // n (aus mergeServerChats) fuehrt die Marken schon auf dem gemergten Stand —
+            // Vorrang vor der rohen Liste, sonst wuerden sie doppelt gepflegt.
+            const pinned = n?.pinned ?? m?.pinned ?? c.pinned;
+            const starred = n?.starred ?? m?.starred ?? c.starred;
+            const archived = n?.archived ?? m?.archived ?? c.archived;
             if (
               titel === c.title && zeit === c.updatedAt && key === c.serverKey &&
               pinned === c.pinned && starred === c.starred && archived === c.archived
@@ -4955,7 +4963,7 @@ export default function App() {
           </Text>
           {/* Metazeile: Quelle + relative Zeit (auch ohne langen Titel unterscheidbar). */}
           <Text style={styles.chatRowMeta} numberOfLines={1} ellipsizeMode="tail">
-            {`${srcText || "App"} · ${relativeTime(item.updatedAt)}`}
+            {`${srcText || "App"}${item.updatedAt > 0 ? ` · ${relativeTime(item.updatedAt)}` : ""}`}
           </Text>
           <Text style={styles.chatRowPreview} numberOfLines={1} ellipsizeMode="tail">
             {preview}
