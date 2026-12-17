@@ -43,7 +43,16 @@ import {
 // rejection. Deshalb zusaetzlich .catch(() => {}) an jedem Aufruf.
 export type HapticKind = "action_sheet" | "selection" | "light" | "medium" | "success" | "error" | "warning";
 
+// Einstellung „haptics“ (Sprint v04-rest): EIN Schalter fuer alle Rueckmeldungen.
+// Die App ruft haptic() an ~60 Stellen auf — deshalb hier zentral pruefen statt
+// an jeder Fundstelle (sonst waere der Regler eine Attrappe).
+let haptikAn = true;
+export function setHapticsEnabled(an: boolean): void {
+  haptikAn = an !== false;
+}
+
 export function haptic(kind: HapticKind = "light"): void {
+  if (!haptikAn) return;
   try {
     if (kind === "selection") Haptics.selectionAsync().catch(() => {});
     else if (kind === "medium") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});

@@ -51,20 +51,21 @@ import LoginScreen from "./LoginScreen";
 import { preloadFonts } from "./fonts";
 import { perfAdd, perfEnd, perfStart, takePerfSamples, moduleStartedAt } from "./perf";
 import { ScrollPilot } from "./scrollPilot";
-import { Utf8Decoder, SseParser, argSummary, breakLongLines, breakUnbreakable, relativeTime, uid, cronLabel, presetCron, WEEKDAYS_DE, toolMeta, applyPermission, classifyError, isRetryable, deriveTitle, absoluteImageUri, setImageBaseUrl, tooTall, normalizeBlankRuns, stripDilFences, isBlankAiMessage, compactChatsForStorage, preferServerAttachments, shouldResumeLive, mergeServerTail, longestTurnText, turnTextOfLastTurn, collapseTurnBubbles, INCOMPLETE_TURN_HINT, TURN_SEGMENT_SEP, sanitizeLoadedMessages, stripErrorFlags, filterChatsBySource, chatSourceCounts, modelSections, modelSheetMaxHeight, type ModelOption, MAX_BUBBLE_PT, BUBBLE_PREVIEW_PT, COLLAPSED_HINT, shouldCollapseBubble, healTruncatedMessages, createOpenedRegistry, isRestartErrorKind, isRestartErrorText, RESTART_RELOAD_DELAYS_MS, type ChatSourceFilter, type CronPreset, type PermissionRequest, mergeServerChats, naechsteRemoteListe, remoteCachePayload, saubererChatTitel, saubereVorschau, saubererServerKey, istBreitLayout, splitListenBreite, type SyncChatLike } from "./lib";
+import { Utf8Decoder, SseParser, argSummary, breakLongLines, breakUnbreakable, relativeTime, uid, cronLabel, presetCron, WEEKDAYS_DE, toolMeta, applyPermission, classifyError, isRetryable, deriveTitle, absoluteImageUri, setImageBaseUrl, tooTall, normalizeBlankRuns, stripDilFences, isBlankAiMessage, compactChatsForStorage, preferServerAttachments, shouldResumeLive, mergeServerTail, longestTurnText, turnTextOfLastTurn, collapseTurnBubbles, INCOMPLETE_TURN_HINT, TURN_SEGMENT_SEP, sanitizeLoadedMessages, stripErrorFlags, filterChatsBySource, chatSourceCounts, modelSections, modelSheetMaxHeight, type ModelOption, MAX_BUBBLE_PT, BUBBLE_PREVIEW_PT, COLLAPSED_HINT, shouldCollapseBubble, healTruncatedMessages, createOpenedRegistry, isRestartErrorKind, isRestartErrorText, RESTART_RELOAD_DELAYS_MS, type ChatSourceFilter, type CronPreset, type PermissionRequest, mergeServerChats, naechsteRemoteListe, remoteCachePayload, saubererChatTitel, saubereVorschau, saubererServerKey, istBreitLayout, splitListenBreite, type SyncChatLike, defaultSettings, normalizeSettings, overlayLocalSettings, settingsServerKeys, normalizeSources, fontScaleFor, keepUserTurnsBefore, type KittySettings } from "./lib";
 import { Dil, DilBereich, DilRichText } from "./Dil";
 import { SichererBlock } from "./SichererBlock";
 import { aiFontFamily, colors, monoFontFamily, oaicolors, uiFontFamily } from "./theme";
-import { haptic, Pressable, PullToRefresh, RotatingShimmerText, SearchField, ShimmerText, TabsHeader } from "./components";
+import { haptic, Pressable, PullToRefresh, RotatingShimmerText, SearchField, ShimmerText, TabsHeader, setHapticsEnabled } from "./components";
 import { buildIndex, matchingChatIds } from "./searchIndex";
 import { RehaTab } from "./RehaTab";
 import { ActivityList, AttachThumb, MessageBubble, MessageImage, PermissionCard, StreamingCursor, ToolCard } from "./ui/MessageBubble";
 import { styles } from "./styles";
 import { SettingsSheet } from "./ui/SettingsSheet";
+import { UiPrefsProvider } from "./ui/UiPrefs";
 import { installGlobalErrorHandlers } from "./crashHandler";
 
 type Activity = { id: string; tool: string; status: "running" | "ok" | "error"; args?: unknown; result?: string };
-type Msg = { id: string; role: "user" | "assistant"; text: string; activity?: Activity[]; permissions?: PermissionRequest[]; images?: { uri: string }[]; attachments?: { kind: string; name: string; sizeKB?: number; url?: string; mime?: string }[]; replyTo?: { text: string }; error?: { type: string; retryable: boolean }; dil?: unknown[]; turnId?: string; incomplete?: boolean };
+type Msg = { id: string; role: "user" | "assistant"; text: string; activity?: Activity[]; permissions?: PermissionRequest[]; images?: { uri: string }[]; attachments?: { kind: string; name: string; sizeKB?: number; url?: string; mime?: string }[]; replyTo?: { text: string }; error?: { type: string; retryable: boolean }; dil?: unknown[]; turnId?: string; incomplete?: boolean; /** Turn-Laufzeit aus dem done-Event (Sprint v04-rest). */ durationMs?: number; /** Quellen des done-Events (nur http(s), max. 8). */ sources?: { url: string; title: string }[] };
 type ChatSource = "app" | "whatsapp" | "terminal";
 type Chat = {
   id: string;
@@ -523,9 +524,13 @@ export default function App() {
   const [chatMenuId, setChatMenuId] = useState<string | null>(null);
   // S7: Archiv-Umschalter in der Chatliste (Archivierte Chats sonst ausgeblendet)
   const [archivAnzeigen, setArchivAnzeigen] = useState(false);
-  // Anzeige-Einstellungen (Sprint S10): Tool-Karten ("Werkzeug-Schritte") und
-  // Denk-Block kommen aus /api/settings — vorher waren die Schalter tote Regler.
-  const [uiSettings, setUiSettings] = useState<{ showActivity: boolean; showThinking: boolean }>({ showActivity: true, showThinking: true });
+  // Anzeige-Einstellungen (Sprint S10/v04-rest): Tool-Karten ("Werkzeug-Schritte"),
+  // Denk-Block, Schriftgroesse, Haptik, Quellen, Vorlese-Tempo … kommen aus
+  // /api/settings — vorher waren die Schalter tote Regler.
+  const [uiSettings, setUiSettings] = useState<KittySettings>(() => defaultSettings());
+  // Schriftgroessen-Faktor (s/m/l) fuer Composer und Nutzer-Blase; Markdown liest
+  // ihn ueber den UiPrefs-Context.
+  const fontScale = fontScaleFor(uiSettings.fontSize);
   const win = useWindowDimensions();
   // Modell-Sheet: mit 31 Eintraegen laeuft die Liste sonst oben aus dem Bild
   // (Sheet haengt an flex-end, kein Scroll) — PRO/FLASH waren nicht erreichbar.
@@ -576,6 +581,15 @@ export default function App() {
   const filterRestoredRef = useRef(false);
   // Titel-/Vorschau-Filter ueber der Chat-Liste (Volltext kommt in Welle 2).
   const [chatSearch, setChatSearch] = useState("");
+  // Server-Suche (Sprint v04-rest): ab 2 Zeichen zusaetzlich GET /api/chats?q=…
+  // Die lokale Suche kennt nur Titel/Vorschau/letzte Nachricht — Verlaeufe fremder
+  // Geraete, WhatsApp und Terminal liegen nur auf dem Server.
+  const [serverSuchTreffer, setServerSuchTreffer] = useState<Chat[]>([]);
+  const [serverSucheLaeuft, setServerSucheLaeuft] = useState(false);
+  // Begriff, der die Server-Suche ausloest — kommt aus SearchField mit 300 ms
+  // Debounce (nicht bei jedem Tastendruck eine Anfrage).
+  const [suchBegriffServer, setSuchBegriffServer] = useState("");
+  const suchAbortRef = useRef<AbortController | null>(null);
   // Storage-Keys, deren verschlüsselter Bestand vorhanden, aber nicht lesbar ist
   // (Key weg/korrupt bzw. Lesefehler) → NICHT mit leerem Stand überschreiben (kein stiller Datenverlust).
   const storageBlockedRef = useRef<Set<string>>(new Set());
@@ -1039,17 +1053,42 @@ export default function App() {
   }, [serverUrl, apiToken]);
 
   // Anzeige-Einstellungen laden (Start + nach Umschalten im Einstellungsblatt).
+  // Schluessel, die der Server (noch) nicht kennt, liegen lokal (gleicher Key wie
+  // im SettingsSheet) — Serverstand + lokaler Zusatzstand ergeben die Anzeige.
   const loadUiSettings = useCallback(() => {
     const base = serverUrl.replace(/\/+$/, "");
-    fetch(`${base}/api/settings`, { headers: authHeaders() })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: any) => {
-        const st = d?.settings;
-        if (st) setUiSettings({ showActivity: st.showActivity !== false, showThinking: st.showThinking !== false });
+    const lokal = AsyncStorage.getItem("pi-ui-settings-local-v1")
+      .then((raw) => {
+        try {
+          const v = raw ? JSON.parse(raw) : {};
+          return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+        } catch {
+          return {} as Record<string, unknown>;
+        }
       })
-      .catch(() => { /* Netz weg → Standard: alles an */ });
+      .catch(() => ({} as Record<string, unknown>));
+    Promise.all([
+      fetch(`${base}/api/settings`, { headers: authHeaders() })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      lokal,
+    ]).then(([d, lokalStand]) => {
+      const raw = (d as any)?.settings;
+      const safe = normalizeSettings(raw);
+      if (safe) {
+        setUiSettings(overlayLocalSettings(safe, settingsServerKeys(raw), lokalStand).settings);
+      } else {
+        // Server nicht erreichbar: lokale Anzeige-Werte trotzdem anwenden.
+        setUiSettings(overlayLocalSettings(defaultSettings(), [], lokalStand).settings);
+      }
+    });
   }, [serverUrl, authHeaders]);
   useEffect(() => { loadUiSettings(); }, [loadUiSettings]);
+
+  // Anzeige-Regler an die Stellen geben, die sie nicht als Prop bekommen:
+  // Haptik ist eine Modul-Funktion (60 Aufrufstellen), Schriftgroesse verteilt sich
+  // ueber Markdown/MessageBubble (UiPrefs-Context).
+  useEffect(() => { setHapticsEnabled(uiSettings.haptics); }, [uiSettings.haptics]);
 
 
   // Projektliste + Zuordnungen laden (S6). Neue Zuordnung gibt es in den Einstellungen
@@ -1325,6 +1364,47 @@ export default function App() {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
     } catch {
       apply(!value);
+    }
+  }
+
+  /**
+   * Chat einem Projekt zuordnen (Sprint v04-rest): PATCH /api/chats/:id/project
+   * { projectId | null } → { ok, chatId, projectId }. Optimistisch gesetzt; bei
+   * Fehler zurueckdrehen (sonst zeigt der Chip ein Projekt, das der Server nicht kennt).
+   */
+  async function setChatProject(chatId: string, projectId: string | null) {
+    const vorher = chatProjects[chatId] ?? null;
+    const anwenden = (pid: string | null) => {
+      setChatProjects((prev) => {
+        const next = { ...prev };
+        if (pid) next[chatId] = pid;
+        else delete next[chatId];
+        return next;
+      });
+    };
+    anwenden(projectId);
+    try {
+      const base = serverUrl.replace(/\/+$/, "");
+      const key = chatsRef.current.find((c) => c.id === chatId)?.serverKey;
+      const res = await fetch(`${base}/api/chats/${encodeURIComponent(chatId)}/project`, {
+        method: "PATCH",
+        headers: { ...authHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({ projectId, ...(key ? { key } : {}) }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    } catch (e) {
+      // Nur zurueckdrehen, wenn inzwischen keine neuere Auswahl steht (sonst wuerde
+      // ein spaeterer, erfolgreicher Klick von einem alten Fehler ueberschrieben).
+      // Der Vergleich laeuft im Updater, weil `chatProjects` hier ein veralteter
+      // Closure-Stand ist (Review-Befund MEDIUM Runde 2).
+      setChatProjects((prev) => {
+        if ((prev[chatId] ?? null) !== projectId) return prev; // neuere Auswahl gewinnt
+        const next = { ...prev };
+        if (vorher) next[chatId] = vorher;
+        else delete next[chatId];
+        return next;
+      });
+      Alert.alert("Projekt", `Zuordnung nicht gespeichert (${e instanceof Error ? e.message : "Netz"}).`);
     }
   }
   function setActiveModel(key: string) {
@@ -2014,12 +2094,15 @@ export default function App() {
     const reply = String(f.reply || f.text || "").trim();
     const finalText = (f.incomplete && reply ? reply + TURN_SEGMENT_SEP + INCOMPLETE_TURN_HINT : reply || "(keine Antwort)").slice(0, MAX_REPLY_CHARS);
     const bilder = resolveImageList(f.images, serverUrl);
+    const quellen = normalizeSources(f.sources);
     patchMsg(chatId, aiId, (m) => ({
       ...m,
       text: reply ? finalText : m.text || finalText,
       activity: f.activity.length ? (f.activity as unknown as NonNullable<typeof m.activity>) : m.activity,
       dil: f.dil !== undefined ? f.dil : m.dil,
       images: bilder && bilder.length ? bilder : m.images,
+      durationMs: f.durationMs ?? m.durationMs,
+      sources: quellen.length ? quellen : m.sources,
       error: undefined,
     }));
     if (f.thinking.trim()) {
@@ -3357,7 +3440,9 @@ export default function App() {
   function openChat(id: string | null) {
     clearPendingAttachments();
     if (id) {
-      const remote = remoteChats.find((c) => c.id === id);
+      // Auch Treffer der Server-Suche sind oeffenbar, ohne dass sie schon in
+      // remoteChats stehen (Sprint v04-rest).
+      const remote = remoteChats.find((c) => c.id === id) || serverSuchTreffer.find((c) => c.id === id);
       if (remote) {
         adoptRemoteChat(remote);
         return;
@@ -3605,13 +3690,16 @@ export default function App() {
         file.create({ overwrite: true, intermediates: true });
         await file.write(data.audioBase64, { encoding: "base64" });
         player.replace({ uri: file.uri });
+        // Sprechtempo (Einstellung ttsSpeed): nur setzen, wenn die Laufzeit die
+        // Methode kennt — sonst bleibt das Tempo wie geliefert.
+        try { (player as unknown as { setPlaybackRate?: (r: number) => void }).setPlaybackRate?.(uiSettings.ttsSpeed); } catch { /* egal */ }
         player.play();
         return;
       }
     } catch {
       // ElevenLabs/Edge nicht erreichbar → Fallback
     }
-    Speech.speak(text, { language: "de-DE" });
+    Speech.speak(text, { language: "de-DE", rate: uiSettings.ttsSpeed });
   }
 
   const MAX_IMG_BYTES = 5 * 1024 * 1024;
@@ -4172,6 +4260,10 @@ export default function App() {
     let finalReply = "";
     let finalActivity: Activity[] = [];
     let finalDil: unknown[] | undefined;
+    // Sprint v04-rest: Turn-Dauer und Quellen kommen (wenn der Server sie liefert)
+    // im done-Snapshot — nicht im Text, deshalb eigene Variablen.
+    let finalDurationMs: number | undefined;
+    let finalSources: { url: string; title: string }[] | undefined;
     let finalImages: { uri: string }[] | undefined;
     let doneReceived = false;
     let errorReceived = false;
@@ -4260,7 +4352,7 @@ export default function App() {
         setStatusByChat((prev) => ({ ...prev, [chatId]: "" }));
       } else if (t === "done") {
         doneReceived = true;
-        const d = (e.data || {}) as { reply?: string; activity?: Activity[]; dil?: unknown[]; images?: { uri?: string }[]; thinking?: string };
+        const d = (e.data || {}) as { reply?: string; activity?: Activity[]; dil?: unknown[]; images?: { uri?: string }[]; thinking?: string; durationMs?: number; sources?: unknown[] };
         // `incomplete` kommt von der Restart-Rettung: der Server hat beim Shutdown den
         // bis dahin gestreamten Teiltext gespeichert. Der Hinweis macht sichtbar, dass
         // die Antwort nicht zu Ende lief (statt sie als vollständig auszugeben).
@@ -4280,6 +4372,13 @@ export default function App() {
         // Vom Server aus dem Antworttext gehobene Bilder (/generated/…) — relative
         // URIs gegen die Server-URL auflösen, sonst lädt iOS das Bild nicht.
         finalImages = resolveImageList(d.images, serverUrl);
+        // Turn-Dauer (nur positive Zahlen) und Quellen (nur http(s), max. 8,
+        // Dubletten raus) — fehlen sie, bleibt der Wert undefined und die
+        // Anzeige laesst die Zeile bzw. die Chips weg.
+        const dauer = Number(d.durationMs);
+        finalDurationMs = Number.isFinite(dauer) && dauer > 0 ? dauer : undefined;
+        const quellen = normalizeSources(d.sources);
+        finalSources = quellen.length ? quellen : undefined;
         setStatusByChat((prev) => ({ ...prev, [chatId]: "" }));
         // Turn abgeschlossen: keinen Resume-Anker mehr hinterlassen (Auto-Resume idempotent).
         delete streamStateRef.current[chatId];
@@ -4405,6 +4504,10 @@ export default function App() {
       activity: m.activity && m.activity.length ? m.activity : finalActivity,
       dil: finalDil !== undefined ? finalDil : m.dil,
       images: finalImages && finalImages.length ? finalImages : m.images,
+      // Dauer/Quellen nur setzen, wenn sie im done-Snapshot standen — sonst wuerde
+      // ein Resume ohne diese Felder die schon angezeigten Chips loeschen.
+      durationMs: finalDurationMs ?? m.durationMs,
+      sources: finalSources ?? m.sources,
       // Fehlerkarte eines Zwischenfehlers (Provider-Retry, Tool-Fehler) darf nicht
       // über der fertigen Antwort stehen bleiben → beim Abschluss immer löschen.
       error: undefined,
@@ -4812,17 +4915,150 @@ export default function App() {
   }
 
   // Fehlgeschlagene KI-Antwort erneut anstoßen: gleiche Bubble wiederverwenden (kein Duplikat).
-  // Bearbeiten (eigene Nachricht): Verlauf hinter der Nachricht leeren und den Text
-  // zum Weiterschreiben in die Eingabe legen — der Nutzer schickt die Fassung selbst ab.
-  function editUserMessage(userMsg: Msg) {
+  /**
+   * Einstellung setzen: Server-PATCH + lokaler Zusatzstand (Sprint v04-rest).
+   * Wird vom "…"-Menue (Denkstufe) benutzt; das Einstellungsblatt macht dasselbe
+   * selbst, damit es den optimistischen Stand sofort zeigen kann.
+   */
+  function speichereEinstellung(teil: Partial<KittySettings>) {
+    setUiSettings((alt) => ({ ...alt, ...teil }));
+    const base = serverUrl.replace(/\/+$/, "");
+    void fetch(`${base}/api/settings`, {
+      method: "PATCH",
+      headers: { ...authHeaders(), "Content-Type": "application/json" },
+      body: JSON.stringify(teil),
+    })
+      .then(async (r) => (r.ok ? ((await r.json()) as { settings?: unknown }) : null))
+      .then((d) => {
+        const raw = d?.settings;
+        const serverKeys = settingsServerKeys(raw);
+        const sicher = normalizeSettings(raw);
+        if (!sicher) return; // Server weg: optimistischer Stand bleibt lokal
+        // Vom Server verworfene Schluessel lokal merken, sonst springt der Regler zurueck.
+        const lokalTeil: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(teil)) if (!serverKeys.includes(k)) lokalTeil[k] = v;
+        if (Object.keys(lokalTeil).length === 0) return;
+        void AsyncStorage.getItem("pi-ui-settings-local-v1")
+          .then((roh) => {
+            let alt: Record<string, unknown> = {};
+            try { alt = roh ? JSON.parse(roh) : {}; } catch { alt = {}; }
+            if (!alt || typeof alt !== "object" || Array.isArray(alt)) alt = {};
+            return AsyncStorage.setItem("pi-ui-settings-local-v1", JSON.stringify({ ...alt, ...lokalTeil }));
+          })
+          .catch(() => {});
+      })
+      .catch(() => { /* Netz weg: optimistischer Stand bleibt */ });
+  }
+
+  // Bearbeiten (eigene Nachricht, Sprint v04-rest):
+  // 1) Server zuerst abschneiden — POST /api/chat/truncate { chatId, keepUserTurns }.
+  //    keepUserTurns = Anzahl der zu BEHALTENDEN user-Nachrichten VOR der bearbeiteten.
+  //    Ohne diesen Schritt liefe die Server-Session weiter mit dem alten Verlauf und
+  //    die naechste Antwort bezog sich auf den verworfenen Text.
+  // 2) Erst danach lokal schneiden (sonst zeigt die App weniger als der Server kennt).
+  // 3) 409 = Turn laeuft (nichts schneiden), 404 = keine Server-Session (lokal weiter).
+  //
+  // ACHTUNG (Review HIGH): die lokale Liste ist fuer fremde Chats auf die letzten
+  // 300 Nachrichten gekuerzt (adoptRemoteChat) und fuer verdichtete Chats nur ein
+  // Auszug. Dann waere der gezaehlte Wert zu klein und der Server wuerde zu viel
+  // loeschen -> bei unvollstaendigem Verlauf wird in der Server-Session gezaehlt.
+  const MAX_LOKALE_NACHRICHTEN = 300;
+  // Laeuft fuer diesen Chat schon ein Bearbeiten-Schnitt? Der await auf die
+  // Server-Session dauert bis zu 10 s — ohne Sperre feuern zwei schnelle
+  // Bearbeitungen zwei POST /api/chat/truncate (Review MEDIUM Runde 3).
+  const editBusyRef = useRef<Set<string>>(new Set());
+  async function serverKeepUserTurns(chatId: string, userMsg: Msg): Promise<number | null> {
+    const base = serverUrl.replace(/\/+$/, "");
+    let res: Response;
+    try {
+      res = await fetch(`${base}/api/session/${encodeURIComponent(chatId)}`, {
+        headers: authHeaders(),
+        signal: AbortSignal.timeout(10000),
+      });
+    } catch {
+      // Netz/Timeout: NICHT raten und NICHT schneiden (kein unhandled rejection).
+      return null;
+    }
+    if (res.status === 404) return -1; // keine Server-Session → lokal wie bisher
+    if (!res.ok) return null;
+    const d = (await res.json().catch(() => null)) as { messages?: unknown } | null;
+    const msgs = Array.isArray((d as { messages?: unknown })?.messages)
+      ? ((d as { messages: { id?: unknown; role?: unknown; text?: unknown }[] }).messages)
+      : [];
+    // Zuordnung/Zaehlung liegt in lib.ts (getestet): id zuerst, sonst LETZTE
+    // Text-Fundstelle — die erste wuerde bei doppeltem Text zu viel loeschen.
+    return keepUserTurnsBefore(msgs, userMsg.id, userMsg.text || "");
+  }
+
+  async function editUserMessage(userMsg: Msg) {
     const chat = chats.find((c) => c.id === activeChatId);
     if (!chat || busyChatIds.has(chat.id)) return;
+    if (chat.readOnly || chat.remote) return; // fremde Verlaeufe nicht anschneiden
     const idx = chat.messages.findIndex((m) => m.id === userMsg.id);
     if (idx < 0) return;
-    const rest = chat.messages.slice(0, idx);
-    setChats((cs) => cs.map((c) => (c.id === chat.id ? { ...c, messages: rest } : c)));
-    setInput(userMsg.text || "");
-    setReplyingTo(null);
+    // Nach dem Warten auf den Server kann der Verlauf gewachsen sein: dann NICHT einen
+    // vorher gemerkten Ausschnitt setzen (sonst gingen zwischenzeitliche Nachrichten
+    // verloren) — beim Schneiden frisch aus chatsRef rechnen.
+    const lokalSchneiden = () => {
+      const aktuell = chatsRef.current.find((c) => c.id === chat.id);
+      const pos = aktuell ? aktuell.messages.findIndex((m) => m.id === userMsg.id) : -1;
+      if (!aktuell || pos < 0) return; // Nachricht weg/ersetzt → nichts anfassen
+      const schnitt = aktuell.messages.slice(0, pos);
+      setChats((cs) => cs.map((c) => (c.id === chat.id ? { ...c, messages: schnitt } : c)));
+      setInput(userMsg.text || "");
+      setReplyingTo(null);
+    };
+    if (editBusyRef.current.has(chat.id)) return; // Schnitt laeuft schon
+    editBusyRef.current.add(chat.id);
+    // Gezaehlt wird in der Server-Session, sobald es eine gibt (serverKey): der
+    // lokale Verlauf kann gekuerzt, verdichtet oder von einem anderen Client
+    // veraltet sein — eine zu kleine Zahl wuerde zu viel loeschen (Review MEDIUM).
+    // Nur ohne Server-Identitaet und bei vollem lokalem Verlauf zaehlt die App selbst.
+    const lokalVollstaendig = !chat.serverKey && !chat.bodyCompacted && chat.messages.length < MAX_LOKALE_NACHRICHTEN;
+    let keepUserTurns = chat.messages.slice(0, idx).filter((m) => m.role === "user").length;
+    if (!lokalVollstaendig) {
+      const vomServer = await serverKeepUserTurns(chat.id, userMsg);
+      if (vomServer === -1) {
+        lokalSchneiden(); // 404: keine Server-Session → wie bisher lokal
+        editBusyRef.current.delete(chat.id);
+        return;
+      }
+      if (vomServer === null) {
+        editBusyRef.current.delete(chat.id);
+        Alert.alert("Bearbeiten fehlgeschlagen", "Der Verlauf konnte auf dem Server nicht eindeutig zugeordnet werden — es wurde nichts gekürzt.");
+        return;
+      }
+      keepUserTurns = vomServer;
+    }
+    const base = serverUrl.replace(/\/+$/, "");
+    void fetch(`${base}/api/chat/truncate`, {
+      method: "POST",
+      headers: { ...authHeaders(), "Content-Type": "application/json" },
+      body: JSON.stringify({ chatId: chat.id, keepUserTurns }),
+      signal: AbortSignal.timeout(10000),
+    })
+      .then(async (r) => {
+        if (r.status === 404) return { art: "ohne-session" as const };
+        if (!r.ok) {
+          const d = (await r.json().catch(() => null)) as { error?: string } | null;
+          return { art: "fehler" as const, grund: d?.error || `HTTP ${r.status}` };
+        }
+        return { art: "ok" as const };
+      })
+      .catch((e) => ({ art: "fehler" as const, grund: e instanceof Error ? e.message : "Netz" }))
+      .then((r) => {
+        if (r.art === "fehler") {
+          // Server hat NICHT geschnitten → lokal ebenfalls nichts kuerzen (sonst
+          // laufen App und Session auseinander).
+          Alert.alert("Bearbeiten fehlgeschlagen", `Der Server hat den Verlauf nicht gekürzt (${r.grund}).`);
+          return;
+        }
+        lokalSchneiden();
+      })
+      // Letzter Schritt kann setState auf einer gerade verlassenen Ansicht ausloesen:
+      // Rejection schlucken, statt sie als unbehandelten Fehler zu melden.
+      .catch(() => {})
+      .finally(() => { editBusyRef.current.delete(chat.id); });
   }
   // Bewertung (Gut/Schlecht) an den Server melden — best effort, Fehler stoeren nicht.
   function sendMessageFeedback(m: Msg, value: "up" | "down") {
@@ -4920,7 +5156,9 @@ export default function App() {
         onReply={setReplyingTo}
         onRetry={retryMessage}
         onRegenerate={retryMessage}
-        onEdit={editUserMessage}
+        // Bearbeiten nur bei eigenen, schreibbaren Chats anbieten (sonst waere der
+        // Knopf sichtbar, wuerde aber still nichts tun — Review MEDIUM).
+        onEdit={activeChat?.readOnly || activeChat?.remote ? undefined : editUserMessage}
         onFeedback={sendMessageFeedback}
         onBranch={() => { if (activeChat) void forkReadOnlyChat(activeChat); }}
         onDilAction={(t) => void send(t)}
@@ -4961,9 +5199,10 @@ export default function App() {
           <Text style={[styles.chatRowTitle, isBusy && { color: colors.accent }]} numberOfLines={2} ellipsizeMode="tail">
             {item.title || "Chat"}
           </Text>
-          {/* Metazeile: Quelle + relative Zeit (auch ohne langen Titel unterscheidbar). */}
+          {/* Metazeile: Quelle + relative Zeit (auch ohne langen Titel unterscheidbar).
+              Zeit nur, wenn die Einstellung showTimestamps sie erlaubt. */}
           <Text style={styles.chatRowMeta} numberOfLines={1} ellipsizeMode="tail">
-            {`${srcText || "App"}${item.updatedAt > 0 ? ` · ${relativeTime(item.updatedAt)}` : ""}`}
+            {`${srcText || "App"}${uiSettings.showTimestamps && item.updatedAt > 0 ? ` · ${relativeTime(item.updatedAt)}` : ""}`}
           </Text>
           <Text style={styles.chatRowPreview} numberOfLines={1} ellipsizeMode="tail">
             {preview}
@@ -5060,14 +5299,82 @@ export default function App() {
       (c) => ((c.title || "") + " " + (c.preview || "")).toLowerCase().includes(lower) || fullText.has(c.id),
     );
   })();
+  // Server-Suche in der Chatliste (Sprint v04-rest): 300 ms Debounce (SearchField),
+  // ab 2 Zeichen. Ergebnis kommt als {chats,total,counts}; nur die Felder uebernehmen,
+  // die die Liste braucht (Verlauf kommt beim Oeffnen ueber /api/session/<id>).
+  useEffect(() => {
+    const q = suchBegriffServer.trim();
+    suchAbortRef.current?.abort();
+    if (q.length < 2) {
+      setServerSuchTreffer([]);
+      setServerSucheLaeuft(false);
+      return;
+    }
+    const ctrl = new AbortController();
+    suchAbortRef.current = ctrl;
+    setServerSucheLaeuft(true);
+    const base = serverUrl.replace(/\/+$/, "");
+    fetch(`${base}/api/chats?q=${encodeURIComponent(q.slice(0, 200))}&limit=50&archived=1`, {
+      headers: authHeaders(),
+      signal: ctrl.signal,
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: any) => {
+        // Nach einem neuen Tastendruck ist dieser Request veraltet (abgebrochen):
+        // seine Antwort darf die neueren Treffer nicht ueberschreiben.
+        if (ctrl.signal.aborted) return;
+        const liste: any[] = Array.isArray(d?.chats) ? d.chats : [];
+        // Fremdes JSON: Strings hart begrenzen, damit ein manipulierter/fehlerhafter
+        // Server keine riesigen Titel/Vorschauen in den Chat-Store schreibt.
+        const txt = (v: unknown, max: number) => String(v ?? "").slice(0, max);
+        // Zeit nur als endliche Zahl uebernehmen ("1e999" waere Infinity und wuerde
+        // jede Sortierung/relativeTime verfaelschen).
+        const zeit = (v: unknown) => {
+          const n = Number(v);
+          return Number.isFinite(n) && n > 0 ? n : 0;
+        };
+        const treffer: Chat[] = liste.slice(0, 50).map((c) => ({
+          id: txt(c?.id, 512),
+          title: txt(c?.title, 200) || "(ohne Titel)",
+          messages: [],
+          createdAt: zeit(c?.updatedAt),
+          updatedAt: zeit(c?.updatedAt),
+          source: (c?.source === "whatsapp" ? "whatsapp" : c?.source === "terminal" ? "terminal" : "app") as ChatSource,
+          readOnly: !!c?.readOnly || c?.writable === false,
+          remote: true,
+          serverKey: typeof c?.key === "string" ? c.key.slice(0, 512) : undefined,
+          preview: typeof c?.preview === "string" ? saubereVorschau(c.preview, 300) || undefined : undefined,
+          archived: !!c?.archived,
+        })).filter((c) => c.id.length > 0);
+        setServerSuchTreffer(treffer);
+      })
+      .catch(() => { /* Suche ist Komfort: Netzfehler aendert die Liste nicht */ })
+      .finally(() => { if (!ctrl.signal.aborted) setServerSucheLaeuft(false); });
+    return () => { ctrl.abort(); };
+  }, [suchBegriffServer, serverUrl, authHeaders]);
+
   // Wie ChatGPT: angeheftete Chats oben unter der Ueberschrift "Angeheftet",
   // danach die mit Stern unter "Stern", dann der Rest nach Zeit.
-  const orderedChats = [...searchedChats].sort(
-    (a, b) =>
-      Number(!!b.pinned) - Number(!!a.pinned) ||
-      Number(!!b.starred) - Number(!!a.starred) ||
-      b.updatedAt - a.updatedAt,
-  );
+  const orderedChats = [...searchedChats]
+    .concat(
+      // Nur Treffer, die lokal/als Server-Huelle noch nicht in der Liste stehen,
+      // und dieselben Filter wie die lokale Liste (Quelle, Archiv, Projekt).
+      (() => {
+        if (suchBegriffServer.trim().length < 2) return [];
+        const vorhanden = new Set([...lokalIds, ...nurServer.map((c) => c.id)]);
+        const gefiltert = filterChatsBySource(
+          serverSuchTreffer.filter((c) => !vorhanden.has(c.id) && (archivAnzeigen ? !!c.archived : !c.archived)),
+          chatFilter,
+        );
+        return projectFilter ? gefiltert.filter((c) => chatProjects[c.id] === projectFilter) : gefiltert;
+      })(),
+    )
+    .sort(
+      (a, b) =>
+        Number(!!b.pinned) - Number(!!a.pinned) ||
+        Number(!!b.starred) - Number(!!a.starred) ||
+        b.updatedAt - a.updatedAt,
+    );
   const firstPinnedId = orderedChats.find((c) => c.pinned)?.id || null;
   const firstStarredId = orderedChats.find((c) => !c.pinned && c.starred)?.id || null;
 
@@ -5611,10 +5918,61 @@ export default function App() {
                     <Pressable onPress={() => setAttachOpen(false)} style={styles.attachSheetCancel} accessibilityRole="button" accessibilityLabel="Abbrechen">
                       <Text style={styles.attachSheetCancelText}>Abbrechen</Text>
                     </Pressable>
+                    {/* Projekt-Zuordnung (Sprint v04-rest): Projekte kommen aus dem bereits
+                        geladenen GET /api/projects, Auswahl patcht /api/chats/:id/project. */}
+                    {activeChatId ? (
+                      <View style={{ marginTop: 4 }}>
+                        <Text style={styles.attachSheetTitle}>Projekt</Text>
+                        <View style={styles.projectPickRow}>
+                          <Pressable
+                            onPress={() => { haptic("selection"); void setChatProject(activeChatId, null); }}
+                            style={[styles.srcFilterChip, !chatProjects[activeChatId] && styles.srcFilterChipActive]}
+                            accessibilityRole="button"
+                            accessibilityLabel="Kein Projekt"
+                            accessibilityState={{ selected: !chatProjects[activeChatId] }}
+                          >
+                            <Text style={[styles.srcFilterText, !chatProjects[activeChatId] && styles.srcFilterTextActive]}>Kein Projekt</Text>
+                          </Pressable>
+                          {projectsList.map((p) => {
+                            const aktiv = chatProjects[activeChatId] === p.id;
+                            return (
+                              <Pressable
+                                key={p.id}
+                                onPress={() => { haptic("selection"); void setChatProject(activeChatId, p.id); }}
+                                style={[styles.srcFilterChip, aktiv && styles.srcFilterChipActive]}
+                                accessibilityRole="button"
+                                accessibilityLabel={`Projekt ${p.name}`}
+                                accessibilityState={{ selected: aktiv }}
+                              >
+                                <Text style={[styles.srcFilterText, aktiv && styles.srcFilterTextActive]}>{p.name}</Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                        {projectsList.length === 0 ? (
+                          <Text style={styles.settingHint}>Noch kein Projekt angelegt — in den Einstellungen unter „Projekte“.</Text>
+                        ) : null}
+                      </View>
+                    ) : null}
                   </Pressable>
                 </Pressable>
               </Modal>
               <View style={styles.inputBar}>
+                {/* Projekt-Chip (Sprint v04-rest): zeigt das aktive Projekt des Chats und
+                    oeffnet dasselbe „+“-Sheet zur Aenderung. */}
+                {activeChatId && !chat.readOnly && projectsList.length > 0 ? (
+                  <Pressable
+                    onPress={() => { haptic("selection"); setAttachOpen(true); }}
+                    style={styles.composerProjectChip}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Projekt: ${projectsList.find((p) => p.id === chatProjects[activeChatId])?.name || "keins"} — ändern`}
+                  >
+                    <Ionicons name="folder-outline" size={12} color={colors.muted} />
+                    <Text style={styles.composerProjectText} numberOfLines={1}>
+                      {projectsList.find((p) => p.id === chatProjects[activeChatId])?.name || "Kein Projekt"}
+                    </Text>
+                  </Pressable>
+                ) : null}
                 {/* S7: Composer wie ChatGPT — rundes "+" links oeffnet das Anhang-Menue,
                     das Pill-Feld rechts traegt Eingabe, Diktat und Senden. */}
                 <Pressable onPress={() => setAttachOpen((o) => !o)} style={styles.composerPlus} accessibilityRole="button" accessibilityLabel={attachOpen ? "Anhang-Menü schließen" : "Dateien und mehr hinzufügen"}>
@@ -5622,7 +5980,12 @@ export default function App() {
                 </Pressable>
                 <View style={styles.composerField}>
                   <TextInput
-                    style={styles.composerInput}
+                    style={[
+                      styles.composerInput,
+                      // Schriftgroesse (Einstellung fontSize): Eingabefeld mitziehen,
+                      // sonst wirkt der Regler nur in den Antworten.
+                      fontScale !== 1 && { fontSize: Math.round(16 * fontScale), lineHeight: Math.round(22 * fontScale) },
+                    ]}
                     value={input}
                     onChangeText={setInput}
                     placeholder="Nachricht an KittyAI …"
@@ -5633,11 +5996,12 @@ export default function App() {
                     autoCorrect
                     spellCheck
                     scrollEnabled
-                    onSubmitEditing={() => send()}
-                    // ChatGPT-Verhalten: Return SENDET (statt Zeilenumbruch einzufügen),
-                    // Tastatur bleibt offen. Zeilenumbruch weiter über die Grow-Höhe (max 120pt).
-                    submitBehavior="submit"
-                    returnKeyType="send"
+                    // Einstellung sendOnEnter: an = Return SENDET (ChatGPT-Verhalten),
+                    // aus = Return fuegt einen Zeilenumbruch ein (gesendet wird dann
+                    // ueber den Pfeil). submitBehavior "newline" laesst die Tastatur offen.
+                    onSubmitEditing={uiSettings.sendOnEnter ? () => send() : undefined}
+                    submitBehavior={uiSettings.sendOnEnter ? "submit" : "newline"}
+                    returnKeyType={uiSettings.sendOnEnter ? "send" : "default"}
                     accessibilityLabel="Nachricht an KittyAI"
                   />
                   {isThisChatBusy ? (
@@ -5685,12 +6049,27 @@ export default function App() {
             ) : null}
             <View style={{ paddingHorizontal: 12, paddingBottom: 8, flexDirection: "row", alignItems: "center", gap: 8 }}>
               <View style={{ flex: 1 }}>
-                <SearchField value={chatSearch} onChangeText={setChatSearch} placeholder="Chats durchsuchen" />
+                <SearchField
+                  value={chatSearch}
+                  onChangeText={setChatSearch}
+                  placeholder="Chats durchsuchen"
+                  // Liste filtert sofort lokal; die Server-Suche laeuft 300 ms nach dem
+                  // letzten Tastendruck und erst ab 2 Zeichen.
+                  debounceMs={300}
+                  onDebouncedChange={setSuchBegriffServer}
+                />
               </View>
               <Pressable onPress={() => setSettingsOpen(true)} hitSlop={10} accessibilityRole="button" accessibilityLabel="Einstellungen öffnen" style={styles.settingsGear}>
                 <Ionicons name="settings-outline" size={20} color={colors.muted} />
               </Pressable>
             </View>
+            {chatSearch.trim().length >= 2 ? (
+              <Text style={styles.searchHitHint}>
+                {serverSucheLaeuft
+                  ? "Suche auch auf dem Server …"
+                  : `${orderedChats.length} Treffer${serverSuchTreffer.length ? " · inkl. Server-Verläufe" : ""}`}
+              </Text>
+            ) : null}
             {renderFolders()}
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.srcFilterScroll} contentContainerStyle={styles.srcFilterRow}>
               {([["all", "Alle"], ["app", "Gerät"], ["server", "Server"], ["whatsapp", "WhatsApp"], ["terminal", "Terminal"]] as const).map(([k, label]) => (
@@ -5784,6 +6163,7 @@ export default function App() {
     </>
   );
   return (
+    <UiPrefsProvider settings={uiSettings}>
     <SafeAreaView style={styles.safe}>
       <StatusBar style="dark" />
       <VoiceMode
@@ -6076,7 +6456,7 @@ export default function App() {
         </Pressable>
       </Modal>
 
-      <SettingsSheet visible={settingsOpen} onClose={() => setSettingsOpen(false)} serverUrl={serverUrl} authHeaders={authHeaders} chatId={activeChatId} onSettings={(st) => setUiSettings({ showActivity: st.showActivity !== false, showThinking: st.showThinking !== false })} />
+      <SettingsSheet visible={settingsOpen} onClose={() => setSettingsOpen(false)} serverUrl={serverUrl} authHeaders={authHeaders} chatId={activeChatId} onSettings={(st) => setUiSettings(st)} />
 
       {/* S7: "…"-Menue — buendelt die frueheren Kopfzeilen-Knoepfe wie bei ChatGPT. */}
       <Modal visible={moreOpen} transparent animationType="fade" onRequestClose={() => setMoreOpen(false)}>
@@ -6103,6 +6483,21 @@ export default function App() {
               <Ionicons name="settings-outline" size={18} color={colors.text} />
               <Text style={styles.moreRowText}>Einstellungen</Text>
             </Pressable>
+            {/* Denkstufe (Sprint v04-rest): low/high/max aus uiSettings.thinkingEffort.
+                PATCH /api/settings { thinkingEffort }; wirkt sofort im Chip-Sheet. */}
+            {([["low", "kurz"], ["high", "normal"], ["max", "ausführlich"]] as const).map(([stufe, text]) => (
+              <Pressable
+                key={stufe}
+                style={styles.moreRow}
+                onPress={() => { setMoreOpen(false); speichereEinstellung({ thinkingEffort: stufe }); }}
+                accessibilityRole="button"
+                accessibilityLabel={`Denkstufe ${stufe} (${text})`}
+                accessibilityState={{ selected: uiSettings.thinkingEffort === stufe }}
+              >
+                <Ionicons name={uiSettings.thinkingEffort === stufe ? "radio-button-on" : "radio-button-off"} size={18} color={uiSettings.thinkingEffort === stufe ? colors.accent : colors.muted} />
+                <Text style={styles.moreRowText}>{`Denkstufe: ${stufe} (${text})`}</Text>
+              </Pressable>
+            ))}
             <Pressable style={styles.moreRow} onPress={() => { setMoreOpen(false); void refreshUsage(activeChatId, true); }} accessibilityRole="button" accessibilityLabel="Verbrauch aktualisieren">
               <Ionicons name="refresh-outline" size={18} color={colors.text} />
               <Text style={styles.moreRowText}>Verbrauch aktualisieren</Text>
@@ -6286,5 +6681,6 @@ export default function App() {
         </View>
       </Modal>
     </SafeAreaView>
+    </UiPrefsProvider>
   );
 }

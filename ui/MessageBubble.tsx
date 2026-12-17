@@ -4,7 +4,7 @@
  * Navigation und State haelt.
  */
 import React, { useEffect, useRef, useState } from "react";
-import { Animated, Image, Modal, PanResponder, Share, Text, TextStyle, View } from "react-native";
+import { Animated, Image, Linking, Modal, PanResponder, Share, Text, TextStyle, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import * as Speech from "expo-speech";
 import { Ionicons } from "../icons";
@@ -14,13 +14,14 @@ import { styles } from "../styles";
 import { Dil, DilBereich, DilRichText } from "../Dil";
 import { Markdown } from "../Markdown";
 import { SichererBlock } from "../SichererBlock";
-import { argSummary, breakLongLines, breakUnbreakable, toolMeta, shouldCollapseBubble, stripDilFences, normalizeBlankRuns, tooTall, BUBBLE_PREVIEW_PT, COLLAPSED_HINT, MAX_BUBBLE_PT, createOpenedRegistry, type PermissionRequest } from "../lib";
+import { argSummary, breakLongLines, breakUnbreakable, toolMeta, shouldCollapseBubble, stripDilFences, normalizeBlankRuns, tooTall, BUBBLE_PREVIEW_PT, COLLAPSED_HINT, MAX_BUBBLE_PT, createOpenedRegistry, formatTurnDuration, sourceDomain, type PermissionRequest } from "../lib";
 import { haptic, ShimmerText } from "../components";
+import { useUiPrefs } from "./UiPrefs";
 import { SPEECH_LANG, cleanForSpeech } from "../voice";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 export type UiActivity = { id: string; tool: string; status: "running" | "ok" | "error"; args?: unknown; result?: string };
-export type UiMsg = { id: string; role: "user" | "assistant"; text: string; activity?: UiActivity[]; permissions?: PermissionRequest[]; images?: { uri: string }[]; attachments?: { kind: string; name: string; sizeKB?: number; url?: string; mime?: string }[]; replyTo?: { text: string }; error?: { type: string; retryable: boolean }; dil?: unknown[]; turnId?: string; incomplete?: boolean };
+export type UiMsg = { id: string; role: "user" | "assistant"; text: string; activity?: UiActivity[]; permissions?: PermissionRequest[]; images?: { uri: string }[]; attachments?: { kind: string; name: string; sizeKB?: number; url?: string; mime?: string }[]; replyTo?: { text: string }; error?: { type: string; retryable: boolean }; dil?: unknown[]; turnId?: string; incomplete?: boolean; /** Turn-Laufzeit aus dem done-Event (Sprint v04-rest). */ durationMs?: number; /** Quellen des done-Events (max. 8, nur http(s)). */ sources?: { url: string; title: string }[] };
 
 type Activity = UiActivity;
 type Msg = UiMsg;
@@ -245,6 +246,13 @@ export function MessageBubble({
   onTooBig?: (m: Msg, height: number) => void;
 }) {
   const isUser = item.role === "user";
+  // Schriftgroesse (Einstellung fontSize) und Quellen-Schalter kommen aus den
+  // Einstellungen; der Faktor wird auf die Nutzer-Blase angewendet (KI-Text
+  // skaliert Markdown.tsx selbst).
+  const { settings: uiPrefs, fontScale } = useUiPrefs();
+  const userTextStyle = fontScale === 1
+    ? styles.userText
+    : [styles.userText, { fontSize: Math.round(15 * fontScale), lineHeight: Math.round(22 * fontScale) }];
   // Höhen-Wächter: überschreitet die Blase die Höhengrenze, wird sie EINMAL
   // eingeklappt (aufklappbar) und einmalig an den Server gemeldet — damit ein
   // aufblähender Block NIE mehr den ganzen Verlauf unlesbar macht.
@@ -308,6 +316,7 @@ export function MessageBubble({
     try {
       Speech.speak(text, {
         language: SPEECH_LANG,
+        rate: uiPrefs.ttsSpeed, // Einstellung ttsSpeed (0.5 .. 2.0)
         onDone: () => setSpeaking(false),
         onStopped: () => setSpeaking(false),
         onError: () => setSpeaking(false),
@@ -369,7 +378,7 @@ export function MessageBubble({
         </View>
       ) : null}
       {isUser ? (
-        <Text selectable style={styles.userText}>
+        <Text selectable style={userTextStyle}>
           {breakUnbreakable(item.text)}
         </Text>
       ) : (
@@ -407,6 +416,28 @@ export function MessageBubble({
                   </View>
                 </Pressable>
               ) : null}
+            </View>
+          ) : null}
+          {/* Turn-Dauer aus dem done-Event: „3,4 s nachgedacht“ (nur wenn > 0 und
+              der Denk-Block laut Einstellung sichtbar ist). */}
+          {(item.durationMs || 0) > 0 && !isBusy && uiPrefs.showThinking ? (
+            <Text style={styles.turnMeta}>{`${formatTurnDuration(item.durationMs || 0)} nachgedacht`}</Text>
+          ) : null}
+          {/* Quellen-Chips (Einstellung showSources): antippbar, oeffnen die URL. */}
+          {uiPrefs.showSources && (item.sources || []).length > 0 ? (
+            <View style={styles.sourceRow}>
+              {(item.sources || []).map((s) => (
+                <Pressable
+                  key={s.url}
+                  onPress={() => Linking.openURL(s.url).catch(() => {})}
+                  style={styles.sourceChip}
+                  accessibilityRole="link"
+                  accessibilityLabel={`Quelle \u00f6ffnen: ${s.title || sourceDomain(s.url)}`}
+                >
+                  <Ionicons name="link-outline" size={11} color={colors.muted} />
+                  <Text style={styles.sourceChipText} numberOfLines={1}>{sourceDomain(s.url)}</Text>
+                </Pressable>
+              ))}
             </View>
           ) : null}
         </>

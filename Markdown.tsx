@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
@@ -44,7 +44,22 @@ import { aiFontFamily, colors, monoFontFamily } from "./theme";
 import { MathView } from "./MathView";
 import { splitMathSegments, escapeInlineMathMeta } from "./dilviz";
 import { breakLongLines, breakUnbreakable, absoluteImageUri, getImageBaseUrl, isGeneratedFileHref, fileExtOf } from "./lib";
+import { useFontScale } from "./ui/UiPrefs";
 import { BildMitVollbild } from "./BildAnsicht";
+
+// ───────────────────────────── Schriftgroesse (Einstellung fontSize) ─────────────────────────────
+// Die Markdown-Styles liegen in einem statischen StyleSheet (beim Import gebacken);
+// ein nachtraegliches Aendern der Palette waere wirkungslos. Deshalb dieser Faktor:
+// die Markdown-Komponente setzt ihn aus dem UiPrefs-Context, alle Text-Renderer
+// lesen ihn beim Rendern. 1 = Standard 15/22, 0.87 = klein, 1.15 = gross.
+let schriftFaktor = 1;
+/** Style mit skalierter Schriftgroesse (nur wenn der Faktor != 1 ist, bleibt es billig). */
+function skaliert(base: object, size: number, lineHeight?: number) {
+  if (schriftFaktor === 1) return base;
+  const out: Record<string, number> = { fontSize: Math.round(size * schriftFaktor) };
+  if (typeof lineHeight === "number") out.lineHeight = Math.round(lineHeight * schriftFaktor);
+  return [base, out];
+}
 
 // --- Syntax-Highlighting (highlight.js, nur Core + gängige Sprachen → schlankes Bundle) ---
 
@@ -234,7 +249,7 @@ function renderInline(tokens: Token[], keyPrefix: string): ReactNode {
         if (seg.kind === "math") {
           // Inline-Math: Quelltext sauber als markierter Mono-Span (kein Rohtext mit $).
           children.push(
-            <Text key={`${key}-m${si}`} style={styles.inlineMath}>
+            <Text key={`${key}-m${si}`} style={skaliert(styles.inlineMath, 14)}>
               {breakUnbreakable(seg.value)}
             </Text>,
           );
@@ -246,7 +261,7 @@ function renderInline(tokens: Token[], keyPrefix: string): ReactNode {
       children.push("\n");
     } else if (t.type === "code_inline") {
       children.push(
-        <Text key={key} style={styles.inlineCode}>
+        <Text key={key} style={skaliert(styles.inlineCode, 14)}>
           {breakUnbreakable(t.content)}
         </Text>,
       );
@@ -319,7 +334,7 @@ function CodeBlock({ code, lang }: { code: string; lang: string }) {
         </Pressable>
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} nestedScrollEnabled>
-        <Text style={styles.codeText}>{highlighted}</Text>
+        <Text style={skaliert(styles.codeText, 13, 19)}>{highlighted}</Text>
       </ScrollView>
     </View>
   );
@@ -336,7 +351,7 @@ function MdImage({ uri, alt }: { uri: string; alt?: string }) {
   const [ratio, setRatio] = useState<number | null>(null);
   if (failed) {
     return (
-      <Text selectable style={styles.imageFallback} onPress={() => Linking.openURL(uri).catch(() => {})}>
+      <Text selectable style={skaliert(styles.imageFallback, 15)} onPress={() => Linking.openURL(uri).catch(() => {})}>
         🖼 {breakUnbreakable(alt || uri)}
       </Text>
     );
@@ -423,7 +438,7 @@ function renderBlocks(tokens: Token[], keyPrefix: string): ReactNode[] {
             out.push(<MdImage key={`${key}-img${n}`} uri={uri} alt={alt} />);
           } else {
             out.push(
-              <Text key={`${key}-img${n}`} selectable style={styles.imageFallback}>
+              <Text key={`${key}-img${n}`} selectable style={skaliert(styles.imageFallback, 15)}>
                 🖼 {breakUnbreakable(alt || "Bild")}
               </Text>,
             );
@@ -450,7 +465,7 @@ function renderBlocks(tokens: Token[], keyPrefix: string): ReactNode[] {
         }
       }
       out.push(
-        <Text key={key} selectable style={styles.paragraph}>
+        <Text key={key} selectable style={skaliert(styles.paragraph, 15, 22)}>
           {renderInline(t.children || [], key)}
         </Text>,
       );
@@ -458,9 +473,11 @@ function renderBlocks(tokens: Token[], keyPrefix: string): ReactNode[] {
       const level = parseInt(t.tag.slice(1), 10) || 1;
       const headingStyle =
         level === 1 ? styles.h1 : level === 2 ? styles.h2 : level === 3 ? styles.h3 : styles.h4;
+      const headingSize = level === 1 ? 22 : level === 2 ? 19 : level === 3 ? 17 : 15;
+      const headingLine = level === 1 ? 28 : level === 2 ? 25 : level === 3 ? 23 : 21;
       const inlineTok = tokens[i + 1];
       out.push(
-        <Text key={key} selectable style={headingStyle}>
+        <Text key={key} selectable style={skaliert(headingStyle, headingSize, headingLine)}>
           {inlineTok && inlineTok.type === "inline" ? renderInline(inlineTok.children || [], key) : null}
         </Text>,
       );
@@ -485,7 +502,7 @@ function renderBlocks(tokens: Token[], keyPrefix: string): ReactNode[] {
           const bullet = ordered ? `${itemIdx + 1}.` : "•";
           items.push(
             <View key={`${key}-li${itemIdx}`} style={styles.listItem}>
-              <Text style={styles.listBullet}>{bullet}</Text>
+              <Text style={skaliert(styles.listBullet, 15, 22)}>{bullet}</Text>
               <View style={styles.listItemContent}>{renderBlocks(itemTokens, `${key}-li${itemIdx}`)}</View>
             </View>,
           );
@@ -546,15 +563,65 @@ function renderBlocks(tokens: Token[], keyPrefix: string): ReactNode[] {
         j++;
       }
       out.push(
-        <View key={key} style={styles.table}>
+        <TableBlock
+          key={key}
+          kennung={key}
+          rows={rows}
+          totalRows={totalRows}
+        />,
+      );
+      i = j;
+    }
+    i++;
+  }
+  return out;
+}
+
+// --- Tabelle: horizontal scrollbar + Kopieren-Knopf (Sprint v04-rest) ---
+/** Zellinhalt als reinen Text (fuer die Zwischenablage der Tabelle). */
+function zellText(tokens: Token[]): string {
+  const teile: string[] = [];
+  const lauf = (ts: Token[]) => {
+    for (const t of ts) {
+      if (t.type === "text" || t.type === "code_inline") teile.push(t.content);
+      else if (t.type === "softbreak" || t.type === "hardbreak") teile.push(" ");
+      else if (t.children && t.children.length) lauf(t.children);
+    }
+  };
+  lauf(tokens);
+  return teile.join("").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Markdown-Tabelle: breite Tabellen scrollen seitlich (vorher wurden die Spalten
+ * auf die Bubble-Breite gequetscht und der Text abgeschnitten), darunter ein
+ * Kopieren-Knopf mit dem reinen TSV-Inhalt (Zahlen lassen sich damit direkt in
+ * Excel/Tabellenrechner einfuegen).
+ */
+function TableBlock({ kennung, rows, totalRows }: { kennung: string; rows: Token[][][]; totalRows: number }) {
+  const [kopiert, setKopiert] = useState(false);
+  // Timer beim Unmount aufraeumen (sonst setState nach dem Ausbau — Review LOW).
+  const kopierTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (kopierTimer.current) clearTimeout(kopierTimer.current); }, []);
+  const alsText = rows.map((row) => row.map((cell) => zellText(cell)).join("\t")).join("\n");
+  const kopieren = () => {
+    Clipboard.setStringAsync(alsText).catch(() => {});
+    setKopiert(true);
+    if (kopierTimer.current) clearTimeout(kopierTimer.current);
+    kopierTimer.current = setTimeout(() => setKopiert(false), 1500);
+  };
+  return (
+    <View style={styles.table}>
+      <ScrollView horizontal showsHorizontalScrollIndicator nestedScrollEnabled contentContainerStyle={styles.tableScrollInner}>
+        <View>
           {rows.map((row, ri) => (
-            <View key={`${key}-r${ri}`} style={styles.tableRow}>
+            <View key={`${kennung}-r${ri}`} style={styles.tableRow}>
               {row.map((cell, ci) => {
                 const inlineTok = cell.find((c) => c.type === "inline");
                 return (
-                  <View key={`${key}-r${ri}-c${ci}`} style={styles.tableCell}>
-                    <Text style={styles.tableCellText} numberOfLines={3}>
-                      {inlineTok ? renderInline(inlineTok.children || [], `${key}-r${ri}-c${ci}`) : null}
+                  <View key={`${kennung}-r${ri}-c${ci}`} style={styles.tableCell}>
+                    <Text style={skaliert(styles.tableCellText, 13, 18)} numberOfLines={3}>
+                      {inlineTok ? renderInline(inlineTok.children || [], `${kennung}-r${ri}-c${ci}`) : null}
                     </Text>
                   </View>
                 );
@@ -564,13 +631,18 @@ function renderBlocks(tokens: Token[], keyPrefix: string): ReactNode[] {
           {totalRows > rows.length ? (
             <Text style={styles.tableNote}>{totalRows - rows.length} weitere Zeilen ausgeblendet</Text>
           ) : null}
-        </View>,
-      );
-      i = j;
-    }
-    i++;
-  }
-  return out;
+        </View>
+      </ScrollView>
+      <Pressable
+        onPress={kopieren}
+        style={styles.tableCopyBtn}
+        accessibilityRole="button"
+        accessibilityLabel={kopiert ? "Tabelle kopiert" : "Tabelle kopieren"}
+      >
+        <Text style={styles.codeCopy}>{kopiert ? "Kopiert" : "Tabelle kopieren"}</Text>
+      </Pressable>
+    </View>
+  );
 }
 
 // --- Öffentliche Komponente ---
@@ -587,7 +659,13 @@ function maskFencedBlocks(text: string): { masked: string; restore: (s: string) 
 }
 
 export function Markdown({ text }: { text: string }) {
+  const schrift = useFontScale();
   const rendered = useMemo(() => {
+    // Schriftgroesse aus den Einstellungen: INNERHALB des Memos setzen und den
+    // Faktor in die Deps nehmen. Sonst liefert der Cache bei fontSize-Wechsel die
+    // alten Elemente (Review-Befund HIGH, 17.12.2026) und bestehende Antworten
+    // behalten die alte Groesse.
+    schriftFaktor = schrift;
     if (!text) return null;
     try {
       // Fences (Code-Blöcke) maskieren, damit $/$$ dort unangetastet bleiben.
@@ -619,14 +697,14 @@ export function Markdown({ text }: { text: string }) {
       flush();
       return nodes;
     } catch {
-      // Fallback: roher Text
+      // Fallback: roher Text (mit derselben Schriftgroesse wie der Normalfall)
       return (
-        <Text selectable style={styles.paragraph}>
+        <Text selectable style={skaliert(styles.paragraph, 15, 22)}>
           {breakUnbreakable(text)}
         </Text>
       );
     }
-  }, [text]);
+  }, [text, schrift]);
   return <View style={styles.root}>{rendered}</View>;
 }
 
@@ -713,8 +791,18 @@ const styles = StyleSheet.create({
   codeCopy: { fontSize: 12, color: colors.accent, fontWeight: "600" },
   codeText: { fontFamily: monoFontFamily, fontSize: 13, lineHeight: 19, color: colors.text, padding: 10 },
   table: { borderWidth: 1, borderColor: colors.border, borderRadius: 8, marginVertical: 6, overflow: "hidden", maxWidth: "100%" },
+  tableScrollInner: { flexGrow: 1 },
+  // minWidth pro Zelle: sonst quetscht flex:1 die Spalten auf die Bubble-Breite
+  // und es gibt nichts zu scrollen.
   tableRow: { flexDirection: "row", borderBottomWidth: 1, borderBottomColor: colors.border },
-  tableCell: { flex: 1, padding: 6, minWidth: 0 },
+  tableCell: { flex: 1, padding: 6, minWidth: 96, maxWidth: 320 },
   tableCellText: { fontSize: 13, lineHeight: 18, color: colors.text, fontFamily: aiFontFamily },
+  tableCopyBtn: {
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    paddingVertical: 6,
+    alignItems: "center",
+    backgroundColor: colors.surface2,
+  },
   tableNote: { fontSize: 12, color: colors.muted, fontFamily: aiFontFamily, padding: 6, fontStyle: "italic" },
 });

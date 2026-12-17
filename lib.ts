@@ -1864,7 +1864,20 @@ export type KittySettings = {
   showThinking: boolean;
   memoryEnabled: boolean;
   compactAuto: boolean;
+  // Sprint v04-rest (17.12.2026): Anzeige-Schluessel, die die App wirklich benutzt.
+  fontSize: "s" | "m" | "l";
+  haptics: boolean;
+  sendOnEnter: boolean;
+  showSources: boolean;
+  thinkingEffort: "low" | "high" | "max";
+  ttsSpeed: number; // 0.5 .. 2.0
+  showTimestamps: boolean;
 };
+
+/** Alle Schluessel mit Vorgabe (Server-Defaults aus routes/settings.js). */
+export function defaultSettings(): KittySettings {
+  return normalizeSettings({}) as KittySettings;
+}
 
 /**
  * Server-Antwort absichern: fehlende/fremde Felder duerfen die Anzeige nicht
@@ -1873,6 +1886,10 @@ export type KittySettings = {
 export function normalizeSettings(raw: any): KittySettings | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const bool = (v: any, fallback: boolean) => (typeof v === "boolean" ? v : fallback);
+  // Sprechtempo: nur 0.5 .. 2.0 zulassen, alles andere faellt auf 1 zurueck
+  // (expo-speech wirft bei unsinnigen Raten bzw. spricht unverstaendlich schnell).
+  const roh = Number(raw.ttsSpeed);
+  const ttsSpeed = Number.isFinite(roh) && roh >= 0.5 && roh <= 2 ? Math.round(roh * 10) / 10 : 1;
   return {
     language: raw.language === "en" ? "en" : "de",
     voice: typeof raw.voice === "string" ? raw.voice : "de-DE",
@@ -1881,6 +1898,147 @@ export function normalizeSettings(raw: any): KittySettings | null {
     showThinking: bool(raw.showThinking, true),
     memoryEnabled: bool(raw.memoryEnabled, true),
     compactAuto: bool(raw.compactAuto, true),
+    fontSize: raw.fontSize === "s" || raw.fontSize === "l" ? raw.fontSize : "m",
+    haptics: bool(raw.haptics, true),
+    sendOnEnter: bool(raw.sendOnEnter, true),
+    showSources: bool(raw.showSources, true),
+    thinkingEffort: raw.thinkingEffort === "low" || raw.thinkingEffort === "max" ? raw.thinkingEffort : "high",
+    ttsSpeed,
+    showTimestamps: bool(raw.showTimestamps, true),
   };
 }
 
+/** Welche Schluessel der Server wirklich geliefert hat (fuer den lokalen Zusatzstand). */
+export function settingsServerKeys(raw: any): string[] {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
+  return Object.keys(raw);
+}
+
+/**
+ * Schluessel, die der Server (noch) nicht kennt, kommen aus dem lokalen Speicher.
+ * Ohne diesen Zusatz waeren die neuen Regler reine Attrappen: PATCH /api/settings
+ * verwirft unbekannte Schluessel, die Antwort traegt sie nicht — der Wert wuerde
+ * beim naechsten Laden wieder auf die Vorgabe springen.
+ * Rueckgabe nennt die lokal gehaltenen Schluessel (fuer den Hinweis im Sheet).
+ */
+export function overlayLocalSettings(
+  base: KittySettings,
+  serverKeys: string[],
+  local: any,
+): { settings: KittySettings; lokal: string[] } {
+  const lokal: string[] = [];
+  if (!local || typeof local !== "object" || Array.isArray(local)) return { settings: base, lokal };
+  const bekannt = new Set(serverKeys);
+  // Nur die Anzeige-Schluessel duerfen lokal nachgefuehrt werden — Server-Werte
+  // (Sprache, Stimme, Gedaechtnis) bleiben Sache des Servers.
+  const erlaubt: (keyof KittySettings)[] = [
+    "fontSize", "haptics", "sendOnEnter", "showSources", "thinkingEffort", "ttsSpeed", "showTimestamps",
+  ];
+  const geprueft = normalizeSettings(local);
+  if (!geprueft) return { settings: base, lokal };
+  const out: KittySettings = { ...base };
+  for (const key of erlaubt) {
+    if (bekannt.has(key)) continue; // Server ist die Quelle
+    if (local[key] === undefined) continue;
+    (out as any)[key] = geprueft[key];
+    lokal.push(String(key));
+  }
+  return { settings: out, lokal };
+}
+
+/** Schriftgroessen-Faktor fuer fontSize s/m/l (1 = Standard 15/22). */
+export function fontScaleFor(fontSize: KittySettings["fontSize"]): number {
+  if (fontSize === "s") return 0.87;
+  if (fontSize === "l") return 1.15;
+  return 1;
+}
+
+/** Dauer eines Turns als „3,4 s“ (deutsche Schreibweise, eine Nachkommastelle). */
+export function formatTurnDuration(ms: number): string {
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  const s = n / 1000;
+  if (s < 10) return `${s.toFixed(1).replace(".", ",")} s`;
+  return `${Math.round(s)} s`;
+}
+
+export type SourceRef = { url: string; title: string };
+
+/**
+ * Quellen aus dem done-Event absichern: nur http(s), Dubletten raus, max. 8.
+ * Fremde Schemata (javascript:, data:, file:) wuerden beim Antippen in Linking
+ * landen — deshalb hier hart filtern, nicht erst im Chip.
+ */
+export function normalizeSources(raw: any): SourceRef[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SourceRef[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const url = typeof (item as any).url === "string" ? (item as any).url.trim() : "";
+    if (!/^https?:\/\/[^\s]+$/i.test(url) || url.length > 2000) continue;
+    if (seen.has(url)) continue;
+    seen.add(url);
+    const titel = typeof (item as any).title === "string" ? (item as any).title.trim().slice(0, 160) : "";
+    out.push({ url, title: titel });
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+/** Anzeigename einer Quelle: Domain ohne „www.“ (Fallback: der ganze Titel). */
+export function sourceDomain(url: string): string {
+  const m = /^https?:\/\/([^/?#]+)/i.exec(String(url || ""));
+  if (!m) return String(url || "").slice(0, 40);
+  return m[1].replace(/^www\./i, "").toLowerCase().slice(0, 60);
+}
+
+
+/**
+ * Wie viele user-Nachrichten stehen VOR der bearbeiteten Nachricht?
+ * Grundlage fuer POST /api/chat/truncate { keepUserTurns } (Sprint v04-rest).
+ *
+ * Wird gebraucht, wenn der lokale Verlauf nicht vollstaendig ist (fremder Chat
+ * auf 300 Nachrichten gekuerzt, verdichteter Verlauf): dann zaehlt die App in der
+ * Server-Session. Zuordnung:
+ *   1. ueber die Nachrichten-id (eindeutig),
+ *   2. sonst ueber den Text — und zwar die LETZTE Fundstelle.
+ * Warum die letzte: frisch gesendete Nachrichten haben lokal ids wie `u…`, die es
+ * serverseitig nicht gibt, der Text-Weg ist also der Normalfall. Bei doppeltem
+ * Text („weiter“) liefert die erste Fundstelle einen zu KLEINEN Wert — der Server
+ * wuerde dann zu viel loeschen (irreversibel). Die letzte Fundstelle ergibt im
+ * Zweifel einen zu GROSSEN Wert: es bleibt Verlauf stehen, nichts geht verloren.
+ * Nicht zuordenbar (leerer Text, kein Treffer) → null, dann wird nicht geschnitten.
+ */
+export function keepUserTurnsBefore(
+  messages: { id?: unknown; role?: unknown; text?: unknown }[] | null | undefined,
+  msgId: string,
+  text: string,
+): number | null {
+  if (!Array.isArray(messages) || messages.length === 0) return null;
+  const id = String(msgId || "");
+  // Auch der id-Weg sucht von hinten: serverseitig doppelte ids wuerden sonst —
+  // wie beim Text — eine zu kleine Zahl und damit zu viel Loeschung ergeben.
+  let pos = -1;
+  if (id) {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i] && String(messages[i].id ?? "") === id) { pos = i; break; }
+    }
+  }
+  if (pos < 0) {
+    const gesucht = String(text || "").replace(/\s+/g, " ").trim();
+    if (!gesucht) return null;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (!m || m.role !== "user") continue;
+      if (String(m.text ?? "").replace(/\s+/g, " ").trim() === gesucht) {
+        pos = i; // letzte Fundstelle: lieber zu viel behalten als zu viel loeschen
+        break;
+      }
+    }
+  }
+  if (pos < 0) return null;
+  let n = 0;
+  for (let i = 0; i < pos; i++) if (messages[i]?.role === "user") n++;
+  return n;
+}
