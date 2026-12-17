@@ -1851,3 +1851,36 @@ export function attachUrl(base: string, chatId: string, turnId: string, since = 
   const s = Math.max(0, Math.floor(Number(since) || 0));
   return `${b}/api/chat/${c}/stream?turnId=${t}&since=${s}`;
 }
+
+/**
+ * Persoenliche Einstellungen (Sprint S4): Typ + Absicherung der Server-Antwort.
+ * Fehlende/fremde Felder duerfen die Anzeige nicht mit `undefined` fuellen.
+ */
+export type KittySettings = {
+  language: "de" | "en";
+  voice: string;
+  defaultModel: string;
+  showActivity: boolean;
+  showThinking: boolean;
+  memoryEnabled: boolean;
+  compactAuto: boolean;
+};
+
+/**
+ * Server-Antwort absichern: fehlende/fremde Felder duerfen die Anzeige nicht
+ * mit `undefined` fuellen (Review-Befund MEDIUM, 17.12.2026).
+ */
+export function normalizeSettings(raw: any): KittySettings | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const bool = (v: any, fallback: boolean) => (typeof v === "boolean" ? v : fallback);
+  return {
+    language: raw.language === "en" ? "en" : "de",
+    voice: typeof raw.voice === "string" ? raw.voice : "",
+    defaultModel: typeof raw.defaultModel === "string" ? raw.defaultModel : "",
+    showActivity: bool(raw.showActivity, true),
+    showThinking: bool(raw.showThinking, true),
+    memoryEnabled: bool(raw.memoryEnabled, true),
+    compactAuto: bool(raw.compactAuto, true),
+  };
+}
+

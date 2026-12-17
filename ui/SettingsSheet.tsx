@@ -10,19 +10,12 @@ import { Modal, ScrollView, Switch, Text, View } from "react-native";
 import { Ionicons } from "../icons";
 import { colors } from "../theme";
 import { styles } from "../styles";
+import { normalizeSettings, type KittySettings } from "../lib";
 import Constants from "expo-constants";
+import { Platform } from "react-native";
 import { Pressable } from "../components";
 import { ProjectsSection } from "./ProjectsSection";
 
-export type KittySettings = {
-  language: "de" | "en";
-  voice: string;
-  defaultModel: string;
-  showActivity: boolean;
-  showThinking: boolean;
-  memoryEnabled: boolean;
-  compactAuto: boolean;
-};
 
 const TOGGLES: { key: keyof KittySettings; label: string; hint: string }[] = [
   { key: "showActivity", label: "Werkzeug-Schritte anzeigen", hint: "Karten mit Tool-Aufrufen unter der Antwort" },
@@ -51,6 +44,8 @@ export function SettingsSheet({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [projectsOpen, setProjectsOpen] = useState(false);
+  const onSettingsRef = useRef(onSettings);
+  useEffect(() => { onSettingsRef.current = onSettings; }, [onSettings]);
 
   useEffect(() => {
     if (!visible) return;
@@ -59,14 +54,18 @@ export function SettingsSheet({
     const base = serverUrl.replace(/\/+$/, "");
     fetch(`${base}/api/settings`, { headers: authHeaders() })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then((d: any) => { if (alive && d?.settings) { setSettings(d.settings as KittySettings); onSettingsRef.current?.(d.settings as KittySettings); } })
+      .then((d: any) => {
+        if (!alive) return;
+        const safe = normalizeSettings(d?.settings);
+        if (!safe) return;
+        setSettings(safe);
+        onSettingsRef.current?.(safe);
+      })
       .catch((e) => { if (alive) setError(`Einstellungen nicht ladbar (${e?.message || "Netz"})`); });
     return () => { alive = false; };
-    // onSettings absichtlich nicht in den Deps: sonst Neuladen bei jedem Render.
+    // onSettings absichtlich nicht in den Deps (Ref statt Dep): sonst Neuladen bei jedem Render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, serverUrl, authHeaders]);
-  const onSettingsRef = useRef(onSettings);
-  onSettingsRef.current = onSettings;
 
   async function patch(patch: Partial<KittySettings>) {
     if (!settings || busy) return;
@@ -82,7 +81,9 @@ export function SettingsSheet({
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const d: any = await res.json();
-      if (d?.settings) { setSettings(d.settings as KittySettings); onSettingsRef.current?.(d.settings as KittySettings); }
+      const safe = normalizeSettings(d?.settings);
+      setError("");
+      if (safe) { setSettings(safe); onSettingsRef.current?.(safe); }
     } catch {
       setSettings(before); // nicht anzeigen, was der Server nicht kennt
       setError("Speichern fehlgeschlagen — Wert zurückgenommen");
@@ -168,7 +169,7 @@ export function SettingsSheet({
               <Text style={styles.settingHint}>{error ? "" : "Lädt …"}</Text>
             )}
             <Text style={styles.settingHint}>
-              {`Version ${Constants.expoConfig?.version || "?"}+${Constants.expoConfig?.ios?.buildNumber || "?"}`}
+              {`Version ${Constants.expoConfig?.version || "?"}+${Platform.OS === "ios" ? Constants.expoConfig?.ios?.buildNumber : Constants.expoConfig?.android?.versionCode || "?"}`}
             </Text>
           </ScrollView>
           <Pressable onPress={onClose} style={styles.pairButton} accessibilityRole="button" accessibilityLabel="Fertig">
