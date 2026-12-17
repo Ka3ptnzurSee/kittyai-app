@@ -69,6 +69,9 @@ import type { Activity, Msg, ChatSource, Chat, Folder, Connector, ConnectedPlatf
 import { TOKEN_KEY, CHATS_KEY, FOLDERS_KEY, CWD_KEY, STREAM_STATE_KEY, ENDLOS_POLL_MAX, TURN_TOOL_LINES_KEY, CHAT_FILTER_KEY, CHATS_ENC_KEY, REMOTE_CHATS_KEY, FOLDERS_ENC_KEY, STREAM_TIMEOUT_MS, STREAM_STALL_MS, RESUME_POLL_MS, MAX_REPLY_CHARS, MAX_BUFFER_CHARS, MAX_THINKING_CHARS, MAX_TITLE_CHARS, MAX_FOLDER_NAME_CHARS, MAX_FOLDER_DESC_CHARS, StreamInterrupted, BackgroundDetached, StaleFailureDetached, CHAT_MODEL_OPTIONS, PLUGIN_TABS, SCHEDULE_PRESETS } from "./lib/appConst";
 import { detectBase, resolveImageList, resolveAttachments, isEmptyAi, secureGetWithRetry, fmtTokens, fmtUsd } from "./lib/appHelpers";
 import { ElapsedLabel, CompactionBar, ThinkingBlock } from "./ui/InfoBlocks";
+import { ChatMenuSheet, MoreSheet, ModelSheet } from "./ui/ChatSheets";
+import { RenameChatModal, FolderModal, AssignFolderSheet } from "./ui/FolderSheets";
+import { PairGateModal } from "./ui/PairGate";
 
 // Fehlerklassifikation & Titelableitung leben jetzt in ./lib (testbar).
 
@@ -5850,6 +5853,13 @@ export default function App() {
             />
     </>
   );
+  // Verbrauchszeile des „…"-Menues (S8: Text unveraendert aus dem Sheet gezogen).
+  const verbrauchsZeile = `${activeChatId && chatUsage && chatUsage.tokens > 0 ? `Dieser Chat: ${fmtTokens(chatUsage.tokens)} · ${fmtUsd(chatUsage.cost)} · ` : ""}${
+    balance && balance.ok && balance.total != null
+      ? `DeepSeek-Guthaben ${fmtUsd(balance.total)}`
+      : usageLoading ? "Verbrauch wird geladen …"
+        : balance && balance.error ? `Guthaben nicht abrufbar: ${balance.error}` : "Guthaben nicht abrufbar"
+  }`;
   return (
     <UiPrefsProvider settings={uiSettings}>
     <SafeAreaView style={styles.safe}>
@@ -6090,226 +6100,73 @@ export default function App() {
         </>
       )}
 
-      {/* Modell-Auswahl (Bottom-Sheet) */}
-      {/* S7: Aktions-Menue einer Chat-Zeile (ersetzt die bisherige Knoepfchen-Reihe). */}
-      <Modal visible={!!chatMenuId} transparent animationType="fade" onRequestClose={() => setChatMenuId(null)}>
-        <Pressable style={styles.sheetBackdrop} onPress={() => setChatMenuId(null)} accessibilityRole="button" accessibilityLabel="Chat-Menü schließen">
-          <Pressable style={styles.moreSheet} onPress={() => {}}>
-            <View style={styles.attachSheetHandle} />
-            {(() => {
-              const c = chatMenuId ? (chats.find((x) => x.id === chatMenuId) || remoteChats.find((x) => x.id === chatMenuId)) : null;
-              if (!c) return null;
-              const zu = (fn: () => void) => () => { setChatMenuId(null); fn(); };
-              return (
-                <>
-                  <Text style={styles.moreInfo} numberOfLines={1}>{c.title || "Chat"}</Text>
-                  {c.readOnly ? null : (
-                    <Pressable style={styles.moreRow} onPress={zu(() => { void setChatMark(c.id, "pinned", !c.pinned); })} accessibilityRole="button" accessibilityLabel={c.pinned ? "Anheftung lösen" : "Chat anheften"}>
-                      <Ionicons name={c.pinned ? "pin" : "pin-outline"} size={18} color={colors.text} />
-                      <Text style={styles.moreRowText}>{c.pinned ? "Anheftung lösen" : "Anheften"}</Text>
-                    </Pressable>
-                  )}
-                  {c.readOnly ? null : (
-                    <Pressable style={styles.moreRow} onPress={zu(() => { void setChatMark(c.id, "starred", !c.starred); })} accessibilityRole="button" accessibilityLabel={c.starred ? "Stern entfernen" : "Chat mit Stern markieren"}>
-                      <Ionicons name={c.starred ? "star" : "star-outline"} size={18} color={colors.text} />
-                      <Text style={styles.moreRowText}>{c.starred ? "Stern entfernen" : "Mit Stern markieren"}</Text>
-                    </Pressable>
-                  )}
-                  {c.readOnly ? null : (
-                    <Pressable style={styles.moreRow} onPress={zu(() => { void setChatMark(c.id, "archived", !c.archived); })} accessibilityRole="button" accessibilityLabel={c.archived ? "Aus dem Archiv holen" : "Chat archivieren"}>
-                      <Ionicons name={c.archived ? "arrow-undo-outline" : "archive-outline"} size={18} color={colors.text} />
-                      <Text style={styles.moreRowText}>{c.archived ? "Aus dem Archiv holen" : "Archivieren"}</Text>
-                    </Pressable>
-                  )}
-                  {c.readOnly ? null : (
-                    <Pressable style={styles.moreRow} onPress={zu(() => { setRenameChatId(c.id); setRenameInput(c.title || ""); })} accessibilityRole="button" accessibilityLabel="Bearbeiten">
-                      <Ionicons name="pencil" size={18} color={colors.text} />
-                      <Text style={styles.moreRowText}>Umbenennen</Text>
-                    </Pressable>
-                  )}
-                  {c.readOnly ? null : (
-                    <Pressable style={styles.moreRow} onPress={zu(() => setAssignChatId(c.id))} accessibilityRole="button" accessibilityLabel="In Ordner verschieben">
-                      <Ionicons name="folder-outline" size={18} color={colors.text} />
-                      <Text style={styles.moreRowText}>In Ordner verschieben</Text>
-                    </Pressable>
-                  )}
-                  <Pressable style={styles.moreRow} onPress={zu(() => (c.remote || c.readOnly ? deleteRemoteChat(c) : deleteChat(c.id)))} accessibilityRole="button" accessibilityLabel="Chat löschen">
-                    <Ionicons name="trash-outline" size={18} color={colors.danger} />
-                    <Text style={[styles.moreRowText, styles.moreRowDanger]}>Löschen</Text>
-                  </Pressable>
-                </>
-              );
-            })()}
-          </Pressable>
-        </Pressable>
-      </Modal>
+      {/* S7: Aktions-Menü einer Chat-Zeile (Anheften, Stern, Archiv, Umbenennen, Ordner, Löschen) */}
+      <ChatMenuSheet
+        chat={chatMenuId ? (chats.find((x) => x.id === chatMenuId) || remoteChats.find((x) => x.id === chatMenuId) || null) : null}
+        onClose={() => setChatMenuId(null)}
+        onMark={(chatId, mark, value) => { void setChatMark(chatId, mark, value); }}
+        onRename={(chatId, title) => { setRenameChatId(chatId); setRenameInput(title); }}
+        onAssignFolder={(chatId) => setAssignChatId(chatId)}
+        onDelete={(c) => (c.remote || c.readOnly ? deleteRemoteChat(c) : deleteChat(c.id))}
+      />
 
       <SettingsSheet visible={settingsOpen} onClose={() => setSettingsOpen(false)} serverUrl={serverUrl} authHeaders={authHeaders} chatId={activeChatId} onSettings={(st) => setUiSettings(st)} />
 
       {/* S7: "…"-Menue — buendelt die frueheren Kopfzeilen-Knoepfe wie bei ChatGPT. */}
-      <Modal visible={moreOpen} transparent animationType="fade" onRequestClose={() => setMoreOpen(false)}>
-        <Pressable style={styles.sheetBackdrop} onPress={() => setMoreOpen(false)} accessibilityRole="button" accessibilityLabel="Mehr-Optionen schließen">
-          <Pressable style={styles.moreSheet} onPress={() => {}}>
-            <View style={styles.attachSheetHandle} />
-            {activeChatId && tab === "chats" ? (
-              <Pressable style={styles.moreRow} onPress={() => { setMoreOpen(false); void handoffToNewChat(); }} accessibilityRole="button" accessibilityLabel="Neuen Chat mit Kontext aus diesem Chat starten">
-                <Ionicons name="git-branch-outline" size={18} color={colors.text} />
-                <Text style={styles.moreRowText}>Neuer Chat mit diesem Kontext</Text>
-              </Pressable>
-            ) : null}
-            {activeChatId && tab === "chats" ? (
-              <Pressable style={styles.moreRow} onPress={() => { setMoreOpen(false); deleteChat(activeChatId); }} accessibilityRole="button" accessibilityLabel="Chat löschen">
-                <Ionicons name="trash-outline" size={18} color={colors.danger} />
-                <Text style={[styles.moreRowText, styles.moreRowDanger]}>Chat löschen</Text>
-              </Pressable>
-            ) : null}
-            <Pressable style={styles.moreRow} onPress={() => { setSpeak((s) => !s); setMoreOpen(false); }} accessibilityRole="button" accessibilityLabel={speak ? "Antworten vorlesen: an" : "Antworten vorlesen: aus"}>
-              <Ionicons name={speak ? "volume-high-outline" : "volume-low-outline"} size={18} color={colors.text} />
-              <Text style={styles.moreRowText}>Antworten vorlesen: {speak ? "an" : "aus"}</Text>
-            </Pressable>
-            <Pressable style={styles.moreRow} onPress={() => { setMoreOpen(false); setSettingsOpen(true); }} accessibilityRole="button" accessibilityLabel="Einstellungen öffnen">
-              <Ionicons name="settings-outline" size={18} color={colors.text} />
-              <Text style={styles.moreRowText}>Einstellungen</Text>
-            </Pressable>
-            {/* Denkstufe (Sprint v04-rest): low/high/max aus uiSettings.thinkingEffort.
-                PATCH /api/settings { thinkingEffort }; wirkt sofort im Chip-Sheet. */}
-            {([["low", "kurz"], ["high", "normal"], ["max", "ausführlich"]] as const).map(([stufe, text]) => (
-              <Pressable
-                key={stufe}
-                style={styles.moreRow}
-                onPress={() => { setMoreOpen(false); speichereEinstellung({ thinkingEffort: stufe }); }}
-                accessibilityRole="button"
-                accessibilityLabel={`Denkstufe ${stufe} (${text})`}
-                accessibilityState={{ selected: uiSettings.thinkingEffort === stufe }}
-              >
-                <Ionicons name={uiSettings.thinkingEffort === stufe ? "radio-button-on" : "radio-button-off"} size={18} color={uiSettings.thinkingEffort === stufe ? colors.accent : colors.muted} />
-                <Text style={styles.moreRowText}>{`Denkstufe: ${stufe} (${text})`}</Text>
-              </Pressable>
-            ))}
-            <Pressable style={styles.moreRow} onPress={() => { setMoreOpen(false); void refreshUsage(activeChatId, true); }} accessibilityRole="button" accessibilityLabel="Verbrauch aktualisieren">
-              <Ionicons name="refresh-outline" size={18} color={colors.text} />
-              <Text style={styles.moreRowText}>Verbrauch aktualisieren</Text>
-            </Pressable>
-            {/* Die frueheren Kopfzeilen-Zeilen (Guthaben/Verbrauch) stehen jetzt hier. */}
-            <Text style={styles.moreInfo} numberOfLines={2}>
-              {activeChatId && chatUsage && chatUsage.tokens > 0 ? `Dieser Chat: ${fmtTokens(chatUsage.tokens)} · ${fmtUsd(chatUsage.cost)} · ` : ""}
-              {balance && balance.ok && balance.total != null
-                ? `DeepSeek-Guthaben ${fmtUsd(balance.total)}`
-                : usageLoading ? "Verbrauch wird geladen …"
-                  : balance && balance.error ? `Guthaben nicht abrufbar: ${balance.error}` : "Guthaben nicht abrufbar"}
-            </Text>
-          </Pressable>
-        </Pressable>
-      </Modal>
+      <MoreSheet
+        visible={moreOpen}
+        onClose={() => setMoreOpen(false)}
+        chatAktiv={!!activeChatId && tab === "chats"}
+        speak={speak}
+        onToggleSpeak={() => setSpeak((x) => !x)}
+        onOpenSettings={() => setSettingsOpen(true)}
+        thinkingEffort={uiSettings.thinkingEffort}
+        efforts={[["low", "kurz"], ["high", "normal"], ["max", "ausführlich"]] as const}
+        onSetThinkingEffort={(stufe) => speichereEinstellung({ thinkingEffort: stufe })}
+        onRefreshUsage={() => { void refreshUsage(activeChatId, true); }}
+        verbrauchsZeile={verbrauchsZeile}
+        onHandoff={() => { void handoffToNewChat(); }}
+        onDeleteChat={() => { if (activeChatId) deleteChat(activeChatId); }}
+      />
 
-      <Modal visible={modelMenuOpen} transparent animationType="fade" onRequestClose={() => setModelMenuOpen(false)}>
-        <Pressable style={styles.sheetBackdrop} onPress={() => setModelMenuOpen(false)} accessibilityRole="button" accessibilityLabel="Modell-Menü schließen">
-          <Pressable style={styles.attachSheet} onPress={() => {}} accessibilityElementsHidden>
-            <View style={styles.attachSheetHandle} />
-            <Text style={styles.attachSheetTitle}>Modell auswählen</Text>
-            <ScrollView style={{ maxHeight: modelSheetMaxH }} showsVerticalScrollIndicator contentContainerStyle={styles.modelMenuContent}>
-              {modelSectionsForSheet().map((sec) => (
-                <View key={sec.title || "alle"}>
-                  {sec.title ? <Text style={styles.modelGroupTitle}>{sec.title}</Text> : null}
-                  {sec.items.map((o) => (
-                    <Pressable
-                      key={o.key}
-                      disabled={!!o.deactivated}
-                      onPress={() => { setActiveModel(o.key); setModelMenuOpen(false); }}
-                      style={[styles.modelMenuItem, activeModel === o.key && styles.modelMenuItemActive]}
-                      accessibilityRole="button" accessibilityLabel={`Modell ${o.label}`} accessibilityState={{ selected: activeModel === o.key }}>
-                      <Text style={[styles.modelMenuItemText, activeModel === o.key && styles.modelMenuItemTextActive, o.deactivated && styles.modelMenuItemTextDeactivated]}>
-                        {o.label}{o.deactivated ? "  ·  INAKTIV" : ""}
-                      </Text>
-                      {activeModel === o.key ? <Ionicons name="checkmark" size={18} color={colors.accent} /> : o.deactivated ? <Ionicons name="close-circle-outline" size={16} color={colors.muted} /> : null}
-                    </Pressable>
-                  ))}
-                </View>
-              ))}
-            </ScrollView>
-          </Pressable>
-        </Pressable>
-      </Modal>
+      <ModelSheet
+        visible={modelMenuOpen}
+        onClose={() => setModelMenuOpen(false)}
+        sections={modelSectionsForSheet()}
+        activeModel={activeModel}
+        onPick={(key) => setActiveModel(key)}
+        maxHeight={modelSheetMaxH}
+      />
 
       {/* Chat umbenennen */}
-      <Modal visible={!!renameChatId} transparent animationType="fade" onRequestClose={() => setRenameChatId(null)}>
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Chat umbenennen</Text>
-            <TextInput
-              style={styles.urlInput}
-              value={renameInput}
-              onChangeText={setRenameInput}
-              placeholder="Name (max. 22 Zeichen)"
-              placeholderTextColor={colors.muted}
-              autoFocus
-              maxLength={MAX_TITLE_CHARS}
-            />
-            <View style={styles.modalButtons}>
-              <Pressable onPress={() => setRenameChatId(null)} style={styles.modalCancel} accessibilityRole="button" accessibilityLabel="Abbrechen"><Text style={styles.modalCancelText}>Abbrechen</Text></Pressable>
-              <Pressable onPress={() => { if (renameChatId) patchChat(renameChatId, (c) => ({ ...c, titleManual: true, title: deriveTitle(renameInput) || c.title })); setRenameChatId(null); }} style={styles.modalSave} accessibilityRole="button" accessibilityLabel="Speichern"><Text style={styles.modalSaveText}>Speichern</Text></Pressable>
-            </View>
-          </View>
-        </View>
-      </Modal>
+      <RenameChatModal
+        visible={!!renameChatId}
+        value={renameInput}
+        onChange={setRenameInput}
+        onClose={() => setRenameChatId(null)}
+        onSave={() => { if (renameChatId) patchChat(renameChatId, (c) => ({ ...c, titleManual: true, title: deriveTitle(renameInput) || c.title })); setRenameChatId(null); }}
+      />
 
       {/* Ordner anlegen/bearbeiten */}
-      <Modal visible={!!folderModal} transparent animationType="fade" onRequestClose={() => setFolderModal(null)}>
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>{folderModal?.mode === "create" ? (folderModal.parentId ? "Unterordner anlegen" : "Ordner anlegen") : "Ordner bearbeiten"}</Text>
-            <TextInput
-              style={styles.urlInput}
-              value={folderInput}
-              onChangeText={setFolderInput}
-              placeholder="Name (max. 40 Zeichen)"
-              placeholderTextColor={colors.muted}
-              maxLength={MAX_FOLDER_NAME_CHARS}
-            />
-            <TextInput
-              style={styles.urlInput}
-              value={folderDescInput}
-              onChangeText={setFolderDescInput}
-              placeholder="Beschreibung (für die KI-Zuordnung)"
-              placeholderTextColor={colors.muted}
-              multiline
-              maxLength={MAX_FOLDER_DESC_CHARS}
-            />
-            <View style={styles.modalButtons}>
-              {folderModal?.mode === "edit" ? (
-                <>
-                  <Pressable onPress={() => openFolderModal("create", undefined, folderModal.folderId)} style={styles.modalCancel} accessibilityRole="button" accessibilityLabel="Unterordner anlegen">
-                    <Text style={styles.folderSubBtn}>↳ Unterordner</Text>
-                  </Pressable>
-                  <Pressable onPress={() => { if (folderModal.folderId) deleteFolder(folderModal.folderId); setFolderModal(null); }} style={styles.modalCancel} accessibilityRole="button" accessibilityLabel="Löschen">
-                    <Text style={styles.modalCancelText}>Löschen</Text>
-                  </Pressable>
-                </>
-              ) : null}
-              <Pressable onPress={() => setFolderModal(null)} style={styles.modalCancel} accessibilityRole="button" accessibilityLabel="Abbrechen"><Text style={styles.modalCancelText}>Abbrechen</Text></Pressable>
-              <Pressable onPress={submitFolder} style={styles.modalSave} accessibilityRole="button" accessibilityLabel="Speichern"><Text style={styles.modalSaveText}>Speichern</Text></Pressable>
-            </View>
-          </View>
-        </View>
-      </Modal>
+      <FolderModal
+        modal={folderModal}
+        name={folderInput}
+        description={folderDescInput}
+        onChangeName={setFolderInput}
+        onChangeDescription={setFolderDescInput}
+        onClose={() => setFolderModal(null)}
+        onSave={submitFolder}
+        onCreateChild={() => { if (folderModal?.folderId) openFolderModal("create", undefined, folderModal.folderId); }}
+        onDelete={() => { if (folderModal?.folderId) deleteFolder(folderModal.folderId); setFolderModal(null); }}
+      />
 
       {/* Chat einem Ordner zuordnen */}
-      <Modal visible={!!assignChatId} transparent animationType="fade" onRequestClose={() => setAssignChatId(null)}>
-        <Pressable style={styles.sheetBackdrop} onPress={() => setAssignChatId(null)} accessibilityRole="button" accessibilityLabel="Ordner-Menü schließen">
-          <Pressable style={styles.attachSheet} onPress={() => {}} accessibilityElementsHidden>
-            <View style={styles.attachSheetHandle} />
-            <Text style={styles.attachSheetTitle}>In Ordner verschieben</Text>
-            <Pressable onPress={() => { if (assignChatId) assignChatToFolder(assignChatId, null); }} style={styles.modelMenuItem} accessibilityRole="button" accessibilityLabel="Aus Ordner entfernen">
-              <Text style={styles.modelMenuItemText}>Kein Ordner</Text>
-            </Pressable>
-            {folders.map((f) => (
-              <Pressable key={f.id} onPress={() => { if (assignChatId) assignChatToFolder(assignChatId, f.id); }} style={styles.modelMenuItem} accessibilityRole="button" accessibilityLabel={`In Ordner ${f.name} verschieben`}>
-                <Text style={styles.modelMenuItemText}>{f.name}</Text>
-              </Pressable>
-            ))}
-          </Pressable>
-        </Pressable>
-      </Modal>
+      <AssignFolderSheet
+        chatId={assignChatId}
+        folders={folders}
+        onClose={() => setAssignChatId(null)}
+        onAssign={(chatId, folderId) => assignChatToFolder(chatId, folderId)}
+      />
       {/* Login-Screen: Remote-Browser (noVNC) fuer Connectoren */}
       <LoginScreen
         visible={!!loginSessionState}
@@ -6321,53 +6178,18 @@ export default function App() {
         onCancel={cancelLogin}
       />
       {/* Geräte-Kopplung — erscheint ohne gültiges Geräte-Token */}
-      <Modal visible={pairGate} transparent animationType="fade" onRequestClose={() => { /* erst nach Kopplung */ }}>
-        <View style={styles.pairBackdrop}>
-          <View style={styles.pairCard}>
-            <Text style={styles.pairTitle}>Mit Server koppeln</Text>
-            <Text style={styles.pairHint}>
-              Auf dem Server einen Code erzeugen und hier eingeben. Danach merkt sich dieses Gerät sein eigenes Token.
-            </Text>
-            {Platform.OS === "ios" ? (
-              <View style={styles.appleWrap}>
-                <AppleAuthentication.AppleAuthenticationButton
-                  buttonType={AppleAuthentication.AppleAuthenticationButtonType.SIGN_IN}
-                  buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.WHITE_OUTLINE}
-                  cornerRadius={12}
-                  style={styles.appleButton}
-                  onPress={submitAppleLogin}
-                />
-                <Text style={styles.pairSwitchHint}>Oder Code vom Server eingeben:</Text>
-              </View>
-            ) : null}
-            <TextInput
-              style={styles.pairInput}
-              value={pairName}
-              onChangeText={setPairName}
-              placeholder="Name des Geräts"
-              placeholderTextColor="#7c8698"
-              maxLength={40}
-            />
-            <TextInput
-              style={styles.pairCodeInput}
-              value={pairCode}
-              onChangeText={(t) => setPairCode(t.replace(/\D/g, "").slice(0, 6))}
-              placeholder="000000"
-              placeholderTextColor="#7c8698"
-              keyboardType="number-pad"
-              maxLength={6}
-              autoFocus
-            />
-            {pairErr ? <Text style={styles.pairError}>{pairErr}</Text> : null}
-            <Pressable style={styles.pairButton} onPress={submitPairCode} disabled={pairBusy} accessibilityRole="button" accessibilityLabel="Koppeln">
-              <Text style={styles.pairButtonText}>{pairBusy ? "Koppeln …" : "Koppeln"}</Text>
-            </Pressable>
-            <Pressable onPress={() => setPairGate(false)} style={styles.pairSkip} accessibilityRole="button" accessibilityLabel="Später koppeln">
-              <Text style={styles.pairSkipText}>Später</Text>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
+      <PairGateModal
+        visible={pairGate}
+        name={pairName}
+        code={pairCode}
+        error={pairErr}
+        busy={pairBusy}
+        onChangeName={setPairName}
+        onChangeCode={setPairCode}
+        onSubmit={submitPairCode}
+        onApple={submitAppleLogin}
+        onSkip={() => setPairGate(false)}
+      />
     </SafeAreaView>
     </UiPrefsProvider>
   );
