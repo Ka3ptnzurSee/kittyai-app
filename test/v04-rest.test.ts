@@ -51,7 +51,10 @@ test("A: lokale Treffer bleiben, Server-Treffer kommen dazu (ohne Dubletten)", (
 test("B: truncate vor dem lokalen Abschneiden, keepUserTurns korrekt gezaehlt", () => {
   assert.match(appSrc, /\/api\/chat\/truncate/);
   assert.match(appSrc, /JSON\.stringify\(\{ chatId: chat\.id, keepUserTurns \}\)/);
-  assert.match(appSrc, /const keepUserTurns = chat\.messages\.slice\(0, idx\)\.filter\(\(m\) => m\.role === "user"\)\.length;/);
+  assert.match(appSrc, /let keepUserTurns = chat\.messages\.slice\(0, idx\)\.filter\(\(m\) => m\.role === "user"\)\.length;/);
+  // Gekuerzter/verdichteter Verlauf: in der Server-Session zaehlen statt raten.
+  assert.match(appSrc, /const lokalVollstaendig = !chat\.bodyCompacted && chat\.messages\.length < MAX_LOKALE_NACHRICHTEN;/);
+  assert.match(appSrc, /const vomServer = await serverKeepUserTurns\(chat\.id, userMsg\);/);
   // Aufruf ist ein POST mit Timeout (haengt sonst bei totem Server).
   assert.match(appSrc, /\/api\/chat\/truncate`[\s\S]{0,400}method: "POST"/);
   // 404 = keine Server-Session → lokal wie bisher; andere Fehler → Alert und NICHTS schneiden.
@@ -92,6 +95,8 @@ test("D2: Turn-Dauer aus dem done-Event -> „X,X s nachgedacht“", () => {
   assert.match(appSrc, /const dauer = Number\(d\.durationMs\);/);
   assert.match(appSrc, /durationMs: finalDurationMs \?\? m\.durationMs,/);
   assert.match(bubbleSrc, /formatTurnDuration\(item\.durationMs \|\| 0\)/);
+  // Der Denk-Block-Schalter gilt auch fuer diese Zeile.
+  assert.match(bubbleSrc, /\(item\.durationMs \|\| 0\) > 0 && !isBusy && uiPrefs\.showThinking/);
   assert.match(resumeSrc, /out\.durationMs = Number\.isFinite\(dauer\) && dauer > 0 \? dauer : undefined;/);
 });
 
@@ -113,7 +118,10 @@ test("D4: Tabelle horizontal scrollbar + Kopieren-Knopf", () => {
 
 test("E: fontSize skaliert Markdown, Blase und Eingabefeld", () => {
   assert.match(prefSrc, /export function useFontScale\(\)/);
-  assert.match(mdSrc, /schriftFaktor = useFontScale\(\);/);
+  // Faktor im Memo setzen UND in die Deps nehmen — sonst behalten bestehende
+  // Antworten bei fontSize-Wechsel die alte Groesse (Review HIGH).
+  assert.match(mdSrc, /const schrift = useFontScale\(\);/);
+  assert.match(mdSrc, /\}, \[text, schrift\]\);/);
   assert.match(mdSrc, /style=\{skaliert\(styles\.paragraph, 15, 22\)\}/);
   assert.match(bubbleSrc, /const \{ settings: uiPrefs, fontScale \} = useUiPrefs\(\);/);
   assert.match(appSrc, /Math\.round\(16 \* fontScale\)/);
@@ -123,6 +131,8 @@ test("E: haptics schaltet haptic() zentral ab", () => {
   assert.match(compSrc, /export function setHapticsEnabled\(an: boolean\)/);
   assert.match(compSrc, /if \(!haptikAn\) return;/);
   assert.match(appSrc, /setHapticsEnabled\(uiSettings\.haptics\)/);
+  // Kein toter Export (Review LOW): nur setzen, nicht abfragen.
+  assert.equal(compSrc.includes("hapticsEnabled"), false);
 });
 
 test("E: sendOnEnter steuert submitBehavior/returnKeyType", () => {

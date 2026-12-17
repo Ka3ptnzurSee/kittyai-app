@@ -418,8 +418,9 @@ export function MessageBubble({
               ) : null}
             </View>
           ) : null}
-          {/* Turn-Dauer aus dem done-Event: „3,4 s nachgedacht“ (nur wenn > 0). */}
-          {(item.durationMs || 0) > 0 && !isBusy ? (
+          {/* Turn-Dauer aus dem done-Event: „3,4 s nachgedacht“ (nur wenn > 0 und
+              der Denk-Block laut Einstellung sichtbar ist). */}
+          {(item.durationMs || 0) > 0 && !isBusy && uiPrefs.showThinking ? (
             <Text style={styles.turnMeta}>{`${formatTurnDuration(item.durationMs || 0)} nachgedacht`}</Text>
           ) : null}
           {/* Quellen-Chips (Einstellung showSources): antippbar, oeffnen die URL. */}

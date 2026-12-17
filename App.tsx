@@ -1393,7 +1393,17 @@ export default function App() {
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
     } catch (e) {
-      anwenden(vorher);
+      // Nur zurueckdrehen, wenn inzwischen keine neuere Auswahl steht (sonst wuerde
+      // ein spaeterer, erfolgreicher Klick von einem alten Fehler ueberschrieben).
+      // Der Vergleich laeuft im Updater, weil `chatProjects` hier ein veralteter
+      // Closure-Stand ist (Review-Befund MEDIUM Runde 2).
+      setChatProjects((prev) => {
+        if ((prev[chatId] ?? null) !== projectId) return prev; // neuere Auswahl gewinnt
+        const next = { ...prev };
+        if (vorher) next[chatId] = vorher;
+        else delete next[chatId];
+        return next;
+      });
       Alert.alert("Projekt", `Zuordnung nicht gespeichert (${e instanceof Error ? e.message : "Netz"}).`);
     }
   }
@@ -4947,19 +4957,70 @@ export default function App() {
   //    die naechste Antwort bezog sich auf den verworfenen Text.
   // 2) Erst danach lokal schneiden (sonst zeigt die App weniger als der Server kennt).
   // 3) 409 = Turn laeuft (nichts schneiden), 404 = keine Server-Session (lokal weiter).
-  function editUserMessage(userMsg: Msg) {
+  //
+  // ACHTUNG (Review HIGH): die lokale Liste ist fuer fremde Chats auf die letzten
+  // 300 Nachrichten gekuerzt (adoptRemoteChat) und fuer verdichtete Chats nur ein
+  // Auszug. Dann waere der gezaehlte Wert zu klein und der Server wuerde zu viel
+  // loeschen -> bei unvollstaendigem Verlauf wird in der Server-Session gezaehlt.
+  const MAX_LOKALE_NACHRICHTEN = 300;
+  async function serverKeepUserTurns(chatId: string, userMsg: Msg): Promise<number | null> {
+    const base = serverUrl.replace(/\/+$/, "");
+    let res: Response;
+    try {
+      res = await fetch(`${base}/api/session/${encodeURIComponent(chatId)}`, {
+        headers: authHeaders(),
+        signal: AbortSignal.timeout(10000),
+      });
+    } catch {
+      // Netz/Timeout: NICHT raten und NICHT schneiden (kein unhandled rejection).
+      return null;
+    }
+    if (res.status === 404) return -1; // keine Server-Session → lokal wie bisher
+    if (!res.ok) return null;
+    const d = (await res.json().catch(() => null)) as { messages?: any[] } | null;
+    const msgs: any[] = Array.isArray(d?.messages) ? d!.messages : [];
+    // Position der bearbeiteten Nachricht: erst ueber die id, sonst ueber den Text.
+    let pos = msgs.findIndex((m) => String(m?.id ?? "") === userMsg.id);
+    if (pos < 0) {
+      pos = msgs.findIndex((m) => m?.role === "user" && String(m?.text ?? "") === (userMsg.text || ""));
+    }
+    if (pos < 0) return null; // nicht sicher zuordenbar → lieber nichts schneiden
+    return msgs.slice(0, pos).filter((m) => m?.role === "user").length;
+  }
+
+  async function editUserMessage(userMsg: Msg) {
     const chat = chats.find((c) => c.id === activeChatId);
     if (!chat || busyChatIds.has(chat.id)) return;
     if (chat.readOnly || chat.remote) return; // fremde Verlaeufe nicht anschneiden
     const idx = chat.messages.findIndex((m) => m.id === userMsg.id);
     if (idx < 0) return;
-    const keepUserTurns = chat.messages.slice(0, idx).filter((m) => m.role === "user").length;
-    const rest = chat.messages.slice(0, idx);
+    // Nach dem Warten auf den Server kann der Verlauf gewachsen sein: dann NICHT einen
+    // vorher gemerkten Ausschnitt setzen (sonst gingen zwischenzeitliche Nachrichten
+    // verloren) — beim Schneiden frisch aus chatsRef rechnen.
     const lokalSchneiden = () => {
-      setChats((cs) => cs.map((c) => (c.id === chat.id ? { ...c, messages: rest } : c)));
+      const aktuell = chatsRef.current.find((c) => c.id === chat.id);
+      const pos = aktuell ? aktuell.messages.findIndex((m) => m.id === userMsg.id) : -1;
+      if (!aktuell || pos < 0) return; // Nachricht weg/ersetzt → nichts anfassen
+      const schnitt = aktuell.messages.slice(0, pos);
+      setChats((cs) => cs.map((c) => (c.id === chat.id ? { ...c, messages: schnitt } : c)));
       setInput(userMsg.text || "");
       setReplyingTo(null);
     };
+    // Lokale Zaehlung nur, wenn der Verlauf lokal vollstaendig vorliegt.
+    const lokalVollstaendig = !chat.bodyCompacted && chat.messages.length < MAX_LOKALE_NACHRICHTEN;
+    let keepUserTurns = chat.messages.slice(0, idx).filter((m) => m.role === "user").length;
+    if (!lokalVollstaendig) {
+      const vomServer = await serverKeepUserTurns(chat.id, userMsg);
+      if (vomServer === -1) {
+        lokalSchneiden(); // 404: keine Server-Session → wie bisher lokal
+        return;
+      }
+      if (vomServer === null) {
+        Alert.alert("Bearbeiten fehlgeschlagen", "Der Verlauf konnte auf dem Server nicht eindeutig zugeordnet werden — es wurde nichts gekürzt.");
+        return;
+      }
+      keepUserTurns = vomServer;
+    }
     const base = serverUrl.replace(/\/+$/, "");
     void fetch(`${base}/api/chat/truncate`, {
       method: "POST",
@@ -5082,7 +5143,9 @@ export default function App() {
         onReply={setReplyingTo}
         onRetry={retryMessage}
         onRegenerate={retryMessage}
-        onEdit={editUserMessage}
+        // Bearbeiten nur bei eigenen, schreibbaren Chats anbieten (sonst waere der
+        // Knopf sichtbar, wuerde aber still nichts tun — Review MEDIUM).
+        onEdit={activeChat?.readOnly || activeChat?.remote ? undefined : editUserMessage}
         onFeedback={sendMessageFeedback}
         onBranch={() => { if (activeChat) void forkReadOnlyChat(activeChat); }}
         onDilAction={(t) => void send(t)}
@@ -5244,6 +5307,9 @@ export default function App() {
     })
       .then((r) => (r.ok ? r.json() : null))
       .then((d: any) => {
+        // Nach einem neuen Tastendruck ist dieser Request veraltet (abgebrochen):
+        // seine Antwort darf die neueren Treffer nicht ueberschreiben.
+        if (ctrl.signal.aborted) return;
         const liste: any[] = Array.isArray(d?.chats) ? d.chats : [];
         const treffer: Chat[] = liste.slice(0, 50).map((c) => ({
           id: String(c?.id ?? ""),
@@ -5261,7 +5327,7 @@ export default function App() {
         setServerSuchTreffer(treffer);
       })
       .catch(() => { /* Suche ist Komfort: Netzfehler aendert die Liste nicht */ })
-      .finally(() => setServerSucheLaeuft(false));
+      .finally(() => { if (!ctrl.signal.aborted) setServerSucheLaeuft(false); });
     return () => { ctrl.abort(); };
   }, [suchBegriffServer, serverUrl, authHeaders]);
 

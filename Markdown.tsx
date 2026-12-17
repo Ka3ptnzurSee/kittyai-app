@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
@@ -600,11 +600,15 @@ function zellText(tokens: Token[]): string {
  */
 function TableBlock({ kennung, rows, totalRows }: { kennung: string; rows: Token[][][]; totalRows: number }) {
   const [kopiert, setKopiert] = useState(false);
+  // Timer beim Unmount aufraeumen (sonst setState nach dem Ausbau — Review LOW).
+  const kopierTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (kopierTimer.current) clearTimeout(kopierTimer.current); }, []);
   const alsText = rows.map((row) => row.map((cell) => zellText(cell)).join("\t")).join("\n");
   const kopieren = () => {
     Clipboard.setStringAsync(alsText).catch(() => {});
     setKopiert(true);
-    setTimeout(() => setKopiert(false), 1500);
+    if (kopierTimer.current) clearTimeout(kopierTimer.current);
+    kopierTimer.current = setTimeout(() => setKopiert(false), 1500);
   };
   return (
     <View style={styles.table}>
@@ -655,10 +659,13 @@ function maskFencedBlocks(text: string): { masked: string; restore: (s: string) 
 }
 
 export function Markdown({ text }: { text: string }) {
-  // Schriftgroesse aus den Einstellungen: hier setzen, damit alle Renderer
-  // (auch die rekursiven) denselben Faktor sehen.
-  schriftFaktor = useFontScale();
+  const schrift = useFontScale();
   const rendered = useMemo(() => {
+    // Schriftgroesse aus den Einstellungen: INNERHALB des Memos setzen und den
+    // Faktor in die Deps nehmen. Sonst liefert der Cache bei fontSize-Wechsel die
+    // alten Elemente (Review-Befund HIGH, 17.12.2026) und bestehende Antworten
+    // behalten die alte Groesse.
+    schriftFaktor = schrift;
     if (!text) return null;
     try {
       // Fences (Code-Blöcke) maskieren, damit $/$$ dort unangetastet bleiben.
@@ -697,7 +704,7 @@ export function Markdown({ text }: { text: string }) {
         </Text>
       );
     }
-  }, [text]);
+  }, [text, schrift]);
   return <View style={styles.root}>{rendered}</View>;
 }
 

@@ -50,9 +50,6 @@ let haptikAn = true;
 export function setHapticsEnabled(an: boolean): void {
   haptikAn = an !== false;
 }
-export function hapticsEnabled(): boolean {
-  return haptikAn;
-}
 
 export function haptic(kind: HapticKind = "light"): void {
   if (!haptikAn) return;
