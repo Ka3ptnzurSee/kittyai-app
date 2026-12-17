@@ -17,7 +17,11 @@ import { redigiere } from "./lib";
  * mit einer veralteten Native-Dependency zu gefährden.)
  */
 
-const APP_VERSION = `${Constants.expoConfig?.version || "?"}+${Constants.expoConfig?.ios?.buildNumber || "?"}`;
+const APP_VERSION = (() => {
+  const v = Constants.expoConfig?.version || "?";
+  const b = Constants.expoConfig?.ios?.buildNumber;
+  return b ? `${v}+${b}` : v;
+})();
 
 let installed = false;
 let getBaseFn: (() => string) | null = null;

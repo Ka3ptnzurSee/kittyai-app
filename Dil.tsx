@@ -110,7 +110,7 @@ function getProp(props: Props, name: string, fallback?: unknown): unknown {
 // rowSpan/colSpan werden bewusst nicht uebernommen - die children-Form ist ein Fallback,
 // echte Spaltenstruktur gehoert in props.rows.
 
-export function tabelleAusKindern(kinder: unknown[], maxZeilen = 50): { columns: string[]; rows: string[][]; gesamt: number } {
+function tabelleAusKindern(kinder: unknown[], maxZeilen = 50): { columns: string[]; rows: string[][]; gesamt: number } {
   const alleZeilen = kinder.filter((k) => /^Table(Row|Header)$/.test(String((k as { type?: string })?.type || '')));
   // Header zuerst aus der GESAMTEN Liste ziehen - sonst geht er verloren, wenn er hinter dem Fenster liegt
   const kopfKnoten = alleZeilen.find((z) => String((z as { type?: string }).type) === 'TableHeader') as { children?: unknown[] } | undefined;
@@ -1573,7 +1573,7 @@ export function DilRichText({ text, onAction }: { text: string; onAction?: (text
  * Zeigt den Grund in Klartext und den Rohtext; „als Text anzeigen" macht den ganzen
  * Block sichtbar und kopierbar, statt ihn hinter 6 Zeilen abzuschneiden.
  */
-export function DilFehlerKarte({ roh, grund }: { roh: string; grund?: string }) {
+function DilFehlerKarte({ roh, grund }: { roh: string; grund?: string }) {
   const [offen, setOffen] = useState(false);
   return (
     <View style={styles.fallback}>

@@ -632,7 +632,8 @@ export function Markdown({ text }: { text: string }) {
 
 const styles = StyleSheet.create({
   root: { gap: 2 },
-  paragraph: { color: colors.text, fontSize: 17, lineHeight: 26, fontFamily: aiFontFamily },
+  // S7: Fliesstext wie ChatGPT (15/22), Ueberschriften eine Stufe darueber.
+  paragraph: { color: colors.text, fontSize: 15, lineHeight: 22, fontFamily: aiFontFamily },
   mdImage: {
     alignSelf: "stretch",
     maxWidth: "100%",
@@ -660,10 +661,10 @@ const styles = StyleSheet.create({
   fileName: { color: colors.text, fontSize: 14, fontWeight: "600" },
   fileHint: { color: colors.muted, fontSize: 11, marginTop: 2 },
   fileOpen: { color: colors.accent, fontSize: 13, fontWeight: "600" },
-  h1: { color: colors.text, fontSize: 24, lineHeight: 30, fontWeight: "700", fontFamily: aiFontFamily, marginTop: 10, marginBottom: 2 },
-  h2: { color: colors.text, fontSize: 21, lineHeight: 27, fontWeight: "700", fontFamily: aiFontFamily, marginTop: 8, marginBottom: 2 },
-  h3: { color: colors.text, fontSize: 18, lineHeight: 24, fontWeight: "700", fontFamily: aiFontFamily, marginTop: 6, marginBottom: 1 },
-  h4: { color: colors.text, fontSize: 16, lineHeight: 22, fontWeight: "700", fontFamily: aiFontFamily, marginTop: 4, marginBottom: 1 },
+  h1: { color: colors.text, fontSize: 22, lineHeight: 28, fontWeight: "700", fontFamily: aiFontFamily, marginTop: 10, marginBottom: 2 },
+  h2: { color: colors.text, fontSize: 19, lineHeight: 25, fontWeight: "700", fontFamily: aiFontFamily, marginTop: 8, marginBottom: 2 },
+  h3: { color: colors.text, fontSize: 17, lineHeight: 23, fontWeight: "700", fontFamily: aiFontFamily, marginTop: 6, marginBottom: 1 },
+  h4: { color: colors.text, fontSize: 15, lineHeight: 21, fontWeight: "700", fontFamily: aiFontFamily, marginTop: 4, marginBottom: 1 },
   strong: { fontWeight: "700" },
   em: { fontStyle: "italic" },
   strike: { textDecorationLine: "line-through" },
@@ -673,7 +674,7 @@ const styles = StyleSheet.create({
     color: colors.accentHover,
     paddingHorizontal: 4,
     borderRadius: 4,
-    fontSize: 15,
+    fontSize: 14,
   },
   inlineMath: {
     fontFamily: monoFontFamily,
@@ -681,13 +682,13 @@ const styles = StyleSheet.create({
     color: colors.accentHover,
     paddingHorizontal: 4,
     borderRadius: 4,
-    fontSize: 15,
+    fontSize: 14,
     fontStyle: "italic",
   },
   link: { color: colors.link, textDecorationLine: "underline" },
   list: { gap: 4, marginVertical: 4 },
   listItem: { flexDirection: "row", gap: 8 },
-  listBullet: { color: colors.muted, fontFamily: aiFontFamily, fontSize: 17, lineHeight: 26 },
+  listBullet: { color: colors.muted, fontFamily: aiFontFamily, fontSize: 15, lineHeight: 22 },
   listItemContent: { flex: 1, minWidth: 0 },
   blockquote: { borderLeftWidth: 3, borderLeftColor: colors.border, paddingLeft: 12, marginVertical: 4 },
   hr: { height: 1, backgroundColor: colors.border, marginVertical: 10 },
@@ -714,6 +715,6 @@ const styles = StyleSheet.create({
   table: { borderWidth: 1, borderColor: colors.border, borderRadius: 8, marginVertical: 6, overflow: "hidden", maxWidth: "100%" },
   tableRow: { flexDirection: "row", borderBottomWidth: 1, borderBottomColor: colors.border },
   tableCell: { flex: 1, padding: 6, minWidth: 0 },
-  tableCellText: { fontSize: 14, lineHeight: 20, color: colors.text, fontFamily: aiFontFamily },
+  tableCellText: { fontSize: 13, lineHeight: 18, color: colors.text, fontFamily: aiFontFamily },
   tableNote: { fontSize: 12, color: colors.muted, fontFamily: aiFontFamily, padding: 6, fontStyle: "italic" },
 });

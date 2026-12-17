@@ -36,7 +36,7 @@ export async function setItemAsync(key: string, value: string, opts?: { keychain
   return Native.setItemAsync(key, value, opts as never);
 }
 
-export async function deleteItemAsync(key: string): Promise<void> {
+async function deleteItemAsync(key: string): Promise<void> {
   if (istWeb) {
     webStorage()?.removeItem(PREFIX + key);
     return;

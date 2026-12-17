@@ -180,7 +180,11 @@ export function SettingsSheet({
               <Text style={styles.settingHint}>Lädt …</Text>
             ) : null}
             <Text style={styles.settingHint}>
-              {`Version ${Constants.expoConfig?.version || "?"}+${(Platform.OS === "ios" ? Constants.expoConfig?.ios?.buildNumber : Constants.expoConfig?.android?.versionCode) || "?"}`}
+              {(() => {
+                const v = Constants.expoConfig?.version || "?";
+                const b = Platform.OS === "ios" ? Constants.expoConfig?.ios?.buildNumber : Constants.expoConfig?.android?.versionCode;
+                return b ? `Version ${v}+${b}` : `Version ${v}`;
+              })()}
             </Text>
           </ScrollView>
           <Pressable onPress={onClose} style={styles.pairButton} accessibilityRole="button" accessibilityLabel="Fertig">

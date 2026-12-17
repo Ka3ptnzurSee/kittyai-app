@@ -68,7 +68,7 @@ export const STICK_MAX_MS = 15000;
  * Kleiner Wert = zu großzügig (Antippen lädt nach), größer = der erste echte Wisch fühlt
  * sich tot an. 24 pt liegt über dem iOS-Touch-Slop und unter einer halben Zeilenhöhe.
  */
-export const SCROLL_INTENT_MIN_PX = 24;
+const SCROLL_INTENT_MIN_PX = 24;
 /**
  * So lange gilt ein Geste-Start als aktuell, wenn das Geste-Ende nicht gemeldet wird.
  * Ohne diesen Verfall könnte ein reines Antippen später durch eine Layout-Änderung

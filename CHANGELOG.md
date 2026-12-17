@@ -19,6 +19,21 @@ Einstellungen wirken, Chats sind auf allen Geräten gleich, Version ist in der A
   `ui/MessageBubble.tsx`, `ui/SettingsSheet.tsx`, `ui/ProjectsSection.tsx` (+ `secureCompat.ts`).
 - **Versionsanzeige** im Einstellungsblatt (Version + Build).
 
+### Design-Sprint S7 (17.12.2026)
+- **Kopfzeile wie ChatGPT**: kein „K"-Logo, keine Guthaben-Dauerzeile mehr; Titel mittig
+  (links/rechts je 72 pt Seitenslot), Modellwahl + Auto-Modus als kleine Unterzeile,
+  rechts Stift („Neu") und „…". Verbrauch, Vorlesen, Löschen, Einstellungen liegen im
+  „…"-Blatt.
+- **Composer**: rundes „+" links (öffnet Bild/Kamera/Datei/Bild erstellen/Sprachmodus),
+  Pill-Eingabefeld mit Mikro und Senden; Zeichenzähler-Zeile entfernt.
+- **Chatliste**: kompakte Zeilen (Titel + gedämpfte Vorschau, 1 Zeile), Aktionen über
+  „…" bzw. Long-Press (Anheften, Stern, Archivieren, Umbenennen, Ordner, Löschen);
+  Gruppen „Angeheftet" und „Stern"; Archiv-Umschalter „Archiv n".
+- **Typografie 15/22** in Nutzerblase (`styles.userText`) und KI-Fließtext
+  (`Markdown.paragraph`), Überschriften 22/19/17, Anhang-Vorschau Radius 12.
+- **Leere Zustände**: „Womit kann ich dir helfen?" + vier Vorschlags-Chips (Archiv: „Archiv ist leer").
+- Version im Web ohne „+?" (`0.4.0`, iOS `0.4.0+165`).
+
 ## 0.3.0 — 2026-12-02
 
 Antworten überleben App-Ende, Server-Neustart und Gerätewechsel.

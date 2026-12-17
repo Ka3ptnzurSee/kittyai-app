@@ -105,7 +105,7 @@ export function runtimeScope(rt: DilRuntime, ctx?: DilActionContext): Record<str
 const FORBIDDEN_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
 
 /** True, wenn der Pfad ein verbotenes Segment enthält (Prototype-Pollution). */
-export function isSafePath(path: string): boolean {
+function isSafePath(path: string): boolean {
   const segs = path.split(".").filter(Boolean);
   return segs.length > 0 && segs.length <= MAX_PATH_DEPTH && segs.every((s) => !FORBIDDEN_SEGMENTS.has(s));
 }

@@ -141,7 +141,6 @@ export const WIDGET_PROPS: Record<string, string[]> = {
 };
 
 /** Gemeinsame Layout-Properties, die jedes Widget (implizit) akzeptieren darf. */
-export const COMMON_PROPS = ["id", "key", "gap", "$gap", "flex", "width", "height", "minWidth", "maxWidth", "minHeight", "maxHeight", "padding", "margin", "background", "border", "radius", "clip", "align", "justify", "direction", "scrollable", "ariaLabel", "ariaHidden", "role"];
 
 /** Kontrollfluss-Widgets (intrinsisch, nicht über WIDGET_PROPS registriert). */
 export const CONTROL_FLOW_WIDGETS = new Set(["Show", "ShowElse", "Scope", "Each"]);
@@ -600,7 +599,7 @@ function resolveDeep(v: unknown, scope: Record<string, unknown>, depth = 0): unk
 }
 
 /** Property auflösen: `$name` → CEL, `name` → statisch, `nameAction` → Callback-Referenz. */
-export function resolveProp(name: string, raw: unknown, scope: Record<string, unknown>): unknown {
+function resolveProp(name: string, raw: unknown, scope: Record<string, unknown>): unknown {
   if (name.startsWith("$")) {
     if (typeof raw !== "string") return raw;
     try {

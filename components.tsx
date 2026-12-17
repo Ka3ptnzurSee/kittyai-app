@@ -58,7 +58,7 @@ export function haptic(kind: HapticKind = "light"): void {
 }
 
 // ───────────────────────────── Surface (Valdi Surface.js) ─────────────────────────────
-export function Surface({
+function Surface({
   children,
   elevated = false,
   padding,
@@ -92,7 +92,7 @@ export function Surface({
 // ───────────────────────────── OAIText (Semantic-Text) ─────────────────────────────
 type TextToken = keyof typeof oaiTypography | "bodyStrong" | "headline";
 
-export function OAIText({
+function OAIText({
   token = "body",
   color,
   align,
@@ -267,7 +267,7 @@ export function Button({
 }
 
 // ───────────────────────────── IconButton (Valdi IconButton.js) ─────────────────────────────
-export function IconButton({
+function IconButton({
   name,
   onPress,
   color: c = colors.text,
@@ -457,7 +457,7 @@ export function Toggle({
 
 // ───────────────────────────── Shimmer (Valdi ShimmerText/ShimmerLines.js) ─────────────────────────────
 // Zyklus 1400 ms, Glyph-/Block-Opazität animiert.
-export function ShimmerLines({ lines = 3, width = "100%" }: { lines?: number; width?: ViewStyle["width"] }) {
+function ShimmerLines({ lines = 3, width = "100%" }: { lines?: number; width?: ViewStyle["width"] }) {
   const op = useRef(new Animated.Value(motion.shimmerOpacityMin)).current;
   useEffect(() => {
     const loop = Animated.loop(
@@ -530,7 +530,7 @@ export function Badge({
 }
 
 // ───────────────────────────── FeedbackControls (ChatGPT-Aktionsleiste unter Antworten) ─────────────────────────────
-export function FeedbackControls({
+function FeedbackControls({
   onCopy,
   onRegenerate,
   onLike,
@@ -558,7 +558,7 @@ export function FeedbackControls({
 }
 
 // ───────────────────────────── OAIInput (TextInput nach ChatGPT-Metriken) ─────────────────────────────
-export function OAIInput({
+function OAIInput({
   pill = true,
   controlHeight = "md",
   ...rest
@@ -698,24 +698,9 @@ export function PullToRefresh({ refreshing, onRefresh }: { refreshing: boolean; 
   );
 }
 
-// ───────────────────────────── CharacterCounter (Valdi oai_ui FormField) ─────────────────────────────
-// Zeigt die Zeichenzahl erst, wenn sie relevant wird (ab 60 % des Limits) — sonst Rauschen.
-// Ohne `max` wird nur die Zeichenzahl gezeigt — kein erfundenes Limit anzeigen,
-// das nirgends erzwungen wird (ChatGPT zeigt das Limit nur, wenn es eins gibt).
-export function CharacterCounter({ value, max }: { value: string; max?: number }) {
-  const len = value.length;
-  if (max === undefined ? len < 1200 : len < max * 0.6) return null;
-  const near = max !== undefined && len > max * 0.9;
-  return (
-    <Text style={{ fontSize: 11, color: near ? colors.danger : colors.muted, fontVariant: ["tabular-nums"], paddingHorizontal: 8 }}>
-      {max !== undefined ? `${len} / ${max}` : `${len} Zeichen`}
-    </Text>
-  );
-}
-
 // ───────────────────────────── SlidingSelectionIndicator (Valdi tabs.dec) ─────────────────────────────
 // ChatGPT schiebt die Auswahl-Pille zwischen Segmenten, statt sie umzuschalten.
-export function SlidingSelectionIndicator({
+function SlidingSelectionIndicator({
   index,
   count,
   width,
@@ -750,7 +735,7 @@ export function SlidingSelectionIndicator({
 }
 
 // ───────────────────────────── RadioToggle (Valdi radio_toggle.dec) ─────────────────────────────
-export function RadioToggle({
+function RadioToggle({
   checked,
   onSelect,
   label,
@@ -790,11 +775,11 @@ export function RadioToggle({
 }
 
 // ───────────────────────────── CoreToggle / CoreJumboToggle (Valdi core_toggle.dec) ─────────────────────────────
-export function CoreToggle(props: React.ComponentProps<typeof Toggle>) {
+function CoreToggle(props: React.ComponentProps<typeof Toggle>) {
   return <Toggle {...props} />;
 }
 // Jumbo = dieselbe Mechanik, 1.45x skaliert (Valdi: grosser Schalter in Einstellungen).
-export function CoreJumboToggle(props: React.ComponentProps<typeof Toggle>) {
+function CoreJumboToggle(props: React.ComponentProps<typeof Toggle>) {
   return (
     <View style={{ transform: [{ scale: 1.45 }], width: 38 * 1.45, height: 24 * 1.45, alignItems: "center", justifyContent: "center" }}>
       <Toggle {...props} />
@@ -804,7 +789,7 @@ export function CoreJumboToggle(props: React.ComponentProps<typeof Toggle>) {
 
 // ───────────────────────────── TabsCoordinator / TabsContent (Valdi tabs.dec) ─────────────────────────────
 // Keep-Mounted: ein einmal besuchter Tab bleibt im Baum (Zustand + Scrollposition bleiben).
-export function useTabsCoordinator<T extends string>(initial: T) {
+function useTabsCoordinator<T extends string>(initial: T) {
   const [active, setActive] = useState<T>(initial);
   const seen = useRef<Set<T>>(new Set<T>([initial]));
   seen.current.add(active);
@@ -812,9 +797,9 @@ export function useTabsCoordinator<T extends string>(initial: T) {
   return { active, setActive, isMounted };
 }
 // Alias mit dem Valdi-Namen (die Audit-/Portier-Liste fuehrt "TabsCoordinator").
-export const TabsCoordinator = useTabsCoordinator;
+const TabsCoordinator = useTabsCoordinator;
 
-export function TabsContent({
+function TabsContent({
   active,
   keepMounted = true,
   children,
@@ -828,7 +813,7 @@ export function TabsContent({
 }
 
 // ───────────────────────────── FormField (Valdi form_field.dec) ─────────────────────────────
-export function FormField({
+function FormField({
   label,
   hint,
   error,
@@ -906,7 +891,7 @@ export function SearchField({
 }
 
 // ───────────────────────────── SelectionMenu (Valdi selection_menu.dec) ─────────────────────────────
-export function SelectionMenu({
+function SelectionMenu({
   items,
   onSelect,
   onCancel,
@@ -1002,7 +987,7 @@ export function Dialog({
 }
 
 // ───────────────────────────── InlineEdit (Valdi inline_edit.dec) ─────────────────────────────
-export function InlineEdit({
+function InlineEdit({
   value,
   onCommit,
   placeholder = "Name",
@@ -1071,7 +1056,7 @@ export function RotatingShimmerText({
 
 // ───────────────────────────── TextWithTags (Valdi text_with_tags.dec) ─────────────────────────────
 // Fliesstext, in dem Marker (#ordner, @skill) als antippbare Chips erscheinen.
-export function TextWithTags({
+function TextWithTags({
   text,
   onPressTag,
   tagColor = colors.accent,
@@ -1115,7 +1100,7 @@ export function TextWithTags({
 }
 
 // ───────────────────────────── EmojiLabel (Valdi emoji_label.dec) ─────────────────────────────
-export function EmojiLabel({
+function EmojiLabel({
   emoji,
   label,
   size = "body",
@@ -1135,7 +1120,7 @@ export function EmojiLabel({
 
 // ───────────────────────────── IndexPicker / DatePicker / TimePicker (Valdi pickers.dec) ─────────────────────────────
 // Eigenbau statt @react-native-picker: keine native Dep, gleiches Snap-Verhalten (44 pt Zeilen).
-export function IndexPicker({
+function IndexPicker({
   items,
   index,
   onChange,
@@ -1209,7 +1194,7 @@ export function DatePicker({
     </View>
   );
 }
-export function TimePicker({
+function TimePicker({
   value,
   onChange,
 }: {
@@ -1231,7 +1216,7 @@ export function TimePicker({
 }
 
 // ───────────────────────────── SectionList + IndexView (Valdi list.dec) ─────────────────────────────
-export function SectionList<T>({
+function SectionList<T>({
   sections,
   renderItem,
   keyExtractor,
@@ -1270,7 +1255,7 @@ export function SectionList<T>({
     />
   );
 }
-export function IndexView({
+function IndexView({
   letters,
   onSelect,
   active,
@@ -1298,7 +1283,7 @@ export function IndexView({
 }
 
 // ───────────────────────────── SwipeNavigationSurface + SidebarLayout (Valdi navigation.dec) ─────────────────────────────
-export function SwipeNavigationSurface({
+function SwipeNavigationSurface({
   children,
   onBack,
   enabled = true,
@@ -1334,7 +1319,7 @@ export function SwipeNavigationSurface({
     </View>
   );
 }
-export function SidebarLayout({
+function SidebarLayout({
   sidebar,
   children,
   open,

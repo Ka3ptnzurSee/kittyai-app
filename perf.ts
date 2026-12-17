@@ -42,6 +42,3 @@ export function takePerfSamples(): PerfSample[] {
   return out;
 }
 
-export function pendingPerf(): number {
-  return samples.length;
-}

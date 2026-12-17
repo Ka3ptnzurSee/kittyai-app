@@ -55,7 +55,7 @@ import { Utf8Decoder, SseParser, argSummary, breakLongLines, breakUnbreakable, r
 import { Dil, DilBereich, DilRichText } from "./Dil";
 import { SichererBlock } from "./SichererBlock";
 import { aiFontFamily, colors, monoFontFamily, oaicolors, uiFontFamily } from "./theme";
-import { haptic, CharacterCounter, Pressable, PullToRefresh, RotatingShimmerText, SearchField, ShimmerText, TabsHeader } from "./components";
+import { haptic, Pressable, PullToRefresh, RotatingShimmerText, SearchField, ShimmerText, TabsHeader } from "./components";
 import { buildIndex, matchingChatIds } from "./searchIndex";
 import { RehaTab } from "./RehaTab";
 import { ActivityList, AttachThumb, MessageBubble, MessageImage, PermissionCard, StreamingCursor, ToolCard } from "./ui/MessageBubble";
@@ -517,6 +517,12 @@ export default function App() {
   // Modell-Menü
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // S7: "…"-Menue der Kopfzeile (Verbrauch, Vorlesen, Loeschen, Einstellungen)
+  const [moreOpen, setMoreOpen] = useState(false);
+  // S7: Chat-Zeilen-Menue (Anheften, Stern, Archiv, Umbenennen, Ordner, Loeschen)
+  const [chatMenuId, setChatMenuId] = useState<string | null>(null);
+  // S7: Archiv-Umschalter in der Chatliste (Archivierte Chats sonst ausgeblendet)
+  const [archivAnzeigen, setArchivAnzeigen] = useState(false);
   // Anzeige-Einstellungen (Sprint S10): Tool-Karten ("Werkzeug-Schritte") und
   // Denk-Block kommen aus /api/settings — vorher waren die Schalter tote Regler.
   const [uiSettings, setUiSettings] = useState<{ showActivity: boolean; showThinking: boolean }>({ showActivity: true, showThinking: true });
@@ -654,7 +660,12 @@ export default function App() {
   // Meldet Fehlerkarten an den Server, damit sichtbar wird, wie oft sie beim Nutzer
   // wirklich erscheinen (nginx sieht nur 499/502, nicht den Grund). Es gehen NUR
   // Kategorie/Phase/App-Version/Zeit raus — kein Nachrichtentext, keine Inhalte.
-  const APP_VERSION = `${Constants.expoConfig?.version || "?"}+${Constants.expoConfig?.ios?.buildNumber || "?"}`;
+  // Web-Export kennt keine ios.buildNumber — dann nur die Version zeigen, kein "+?".
+  const APP_VERSION = (() => {
+    const v = Constants.expoConfig?.version || "?";
+    const b = Constants.expoConfig?.ios?.buildNumber;
+    return b ? `${v}+${b}` : v;
+  })();
   const reportedRef = useRef<Set<string>>(new Set());
   function reportClientError(kind: string, source: string, detail?: string, chatId?: string) {
     try {
@@ -3066,7 +3077,7 @@ export default function App() {
       // Query manuell bauen: URLSearchParams ist in Hermes unzuverlässig.
       // limit=1000: der Server deckelt selbst auf 1000; 479 Chats passen vollständig
       // hinein. Nur EINE Startanfrage, danach treiben die 45-s-Syncs die Liste nach.
-      let qs = "limit=1000";
+      let qs = "limit=1000&archived=1";
       if (ids.length) {
         // Nur plausible ids (Hash/Key) und maximal ~4 KB URL — sonst baut ein Gerät
         // mit 1000 kaputten ids einen 500-KB-Query-String (gemessen: 503.012 Zeichen).
@@ -3142,6 +3153,11 @@ export default function App() {
         remote: true,
         serverKey: c.serverKey,
         preview: c.preview || undefined,
+        // S7: Marken vom Server mitnehmen (sonst gingen Angeheftet/Stern/Archiv
+        // bei Server-Verlaeufen verloren, obwohl sie in /api/chats stehen).
+        ...(c.pinned ? { pinned: true } : {}),
+        ...(c.starred ? { starred: true } : {}),
+        ...(c.archived ? { archived: true } : {}),
       }));
       // Deckel gegen Speicher-DoS (Server liefert max. 1000; Bestand 479).
       const gedeckelt = next.slice(0, 1000);
@@ -4895,79 +4911,36 @@ export default function App() {
           ? "Verlauf vom Server"
           : "Neue Unterhaltung";
     const isActive = item.id === activeChatId;
-    // Status-Ampel: rot = arbeitet (busy), grün = fertig (hat Nachrichten), weiß = unbenutzt (leer)
     const isBusy = busyChatIds.has(item.id);
-    const hasMessages = msgs.length > 0;
-    const statusColor = isBusy ? colors.danger : hasMessages ? colors.success : "#ffffff";
-    // Herkunft: WhatsApp / Terminal / anderes Gerät. Ohne Markierung sieht man nicht,
-    // welcher Verlauf von wo kommt — und genau das war der Punkt.
-    const srcBadge =
-      item.source === "whatsapp"
-        ? { text: "WhatsApp", color: "#25D366" }
-        : item.source === "terminal"
-          ? { text: "Terminal", color: "#8A8A8E" }
-          : item.remote
-            ? { text: "Server", color: colors.accent }
-            : null;
-    // Quellen-Name für die Metazeile (Badge gibt es nur für Nicht-App-Quellen).
-    const srcLabel = srcBadge?.text ?? "App";
-    const avatarIcon = item.source === "whatsapp" ? "logo-whatsapp" : item.source === "terminal" ? "terminal-outline" : "chatbubbles-outline";
+    // S7: Zeile wie in ChatGPTs Sidebar — nur Titel und eine gedämpfte Zeile,
+    // Herkunft als kurzes Kürzel, Aktionen erst über das "…"-Menue (kein Knopf-Feld).
+    const srcText = item.source === "whatsapp" ? "WhatsApp" : item.source === "terminal" ? "Terminal" : item.remote ? "Server" : "";
     return (
       <Pressable
         onPress={() => openChat(item.id)}
-        onLongPress={() => (item.readOnly ? undefined : setAssignChatId(item.id))}
-        accessibilityLabel={`${item.title || "Chat"}${item.source && item.source !== "app" ? `, ${item.source === "whatsapp" ? "WhatsApp" : "Terminal"}-Verlauf` : ""}`}
-        accessibilityHint={item.readOnly ? "Nur lesbar" : "Öffnet den Verlauf; lange drücken zum Verschieben in einen Ordner"}
+        onLongPress={() => setChatMenuId(item.id)}
+        accessibilityLabel={`${item.title || "Chat"}${srcText ? `, ${srcText}` : ""}`}
+        accessibilityHint={item.readOnly ? "Nur lesbar" : "Öffnet den Verlauf; lange drücken für Anheften, Stern, Archiv, Umbenennen und Löschen"}
         selected={isActive}
-        style={[styles.chatItem, isActive && styles.chatItemActive]}
+        style={[styles.chatRow, isActive && styles.chatRowActive]}
       >
-        <View style={[styles.chatAvatar, item.source === "whatsapp" && { backgroundColor: "#E7F9EE" }, item.source === "terminal" && { backgroundColor: "#EFEFF2" }]}>
-          <Ionicons name={avatarIcon as any} size={20} color={item.source === "whatsapp" ? "#128C4A" : item.source === "terminal" ? "#5D5D5D" : colors.accent} />
-          <View style={[styles.chatStatusDot, { backgroundColor: statusColor }]} />
+        <View style={styles.chatRowMain}>
+          <Text style={[styles.chatRowTitle, isBusy && { color: colors.accent }]} numberOfLines={1} ellipsizeMode="tail">
+            {item.title || "Chat"}
+          </Text>
+          <Text style={styles.chatRowPreview} numberOfLines={1} ellipsizeMode="tail">
+            {preview}
+          </Text>
         </View>
-        <View style={styles.chatInfo}>
-          {/* Titel darf 2 Zeilen nutzen (viele Titel sind lang und waren vorher
-              abgeschnitten identisch) — feste Blockhöhe verhindert Springen. */}
-          <Text style={styles.chatTitle} numberOfLines={2} ellipsizeMode="tail">{item.title || "Chat"}</Text>
-          {/* Eine Metazeile, die auch ohne langen Titel unterscheidbar macht:
-              Quelle + relative Zeit. */}
-          <View style={styles.chatMetaRow}>
-            {srcBadge ? (
-              <View style={[styles.srcBadge, { borderColor: srcBadge.color }]}>
-                <Text style={[styles.srcBadgeText, { color: srcBadge.color }]}>{srcBadge.text}</Text>
-              </View>
-            ) : null}
-            {(() => {
-              const pid = chatProjects[item.id];
-              const pn = pid ? projectsList.find((p) => p.id === pid)?.name : "";
-              return pn ? (
-                <View style={[styles.srcBadge, { borderColor: colors.accent }]}>
-                  <Text style={[styles.srcBadgeText, { color: colors.accent }]}>{pn}</Text>
-                </View>
-              ) : null;
-            })()}
-            {item.readOnly ? <Ionicons name="lock-closed" size={10} color={colors.muted} /> : null}
-            <Text style={styles.chatMeta} numberOfLines={1} ellipsizeMode="tail">{`${srcLabel} · ${relativeTime(item.updatedAt)}`}</Text>
-          </View>
-          <Text style={styles.chatPreview} numberOfLines={1} ellipsizeMode="tail">{preview}</Text>
-        </View>
-        <View style={styles.chatRight}>
-          <View style={styles.chatRightRow}>
-            {item.readOnly ? null : (
-              <Pressable onPress={() => { void setChatMark(item.id, "pinned", !item.pinned); }} hitSlop={8} accessibilityRole="button" accessibilityLabel={item.pinned ? "Anheftung lösen" : "Chat anheften"}>
-                <Ionicons name={item.pinned ? "pin" : "pin-outline"} size={13} color={item.pinned ? colors.accent : colors.muted} />
-              </Pressable>
-            )}
-            {item.readOnly ? null : (
-              <Pressable onPress={() => { setRenameChatId(item.id); setRenameInput(item.title); }} hitSlop={8} accessibilityRole="button" accessibilityLabel="Bearbeiten">
-                <Ionicons name="pencil" size={13} color={colors.muted} />
-              </Pressable>
-            )}
-            <Pressable onPress={() => (item.remote || item.readOnly ? deleteRemoteChat(item) : deleteChat(item.id))} hitSlop={8} accessibilityRole="button" accessibilityLabel="Chat löschen">
-              <Ionicons name="close" size={14} color={colors.danger} />
-            </Pressable>
-          </View>
-        </View>
+        <Pressable
+          onPress={() => setChatMenuId(item.id)}
+          hitSlop={10}
+          style={styles.chatRowMore}
+          accessibilityRole="button"
+          accessibilityLabel={`Optionen für ${item.title || "Chat"}`}
+        >
+          <Ionicons name="ellipsis-vertical" size={15} color={colors.muted} />
+        </Pressable>
       </Pressable>
     );
   }
@@ -5004,7 +4977,12 @@ export default function App() {
   // Huelle oeffnete dann scheinbar einen leeren Chat (gemessen im Web-Export, iPad).
   const lokalIds = new Set(folderScoped.map((c) => c.id));
   const nurServer = (folderFilter ? [] : remoteChats).filter((c) => !lokalIds.has(c.id));
-  const mergedChats = [...folderScoped, ...nurServer].sort((a, b) => b.updatedAt - a.updatedAt);
+  // S7: Archiv-Umschalter. Archivierte Chats stehen nur in der Archiv-Ansicht,
+  // die Hauptliste zeigt sie nicht (wie ChatGPTs Sidebar).
+  const archivAnzahl = [...chats, ...remoteChats].filter((c) => !!c.archived).length;
+  const mergedChats = [...folderScoped, ...nurServer]
+    .filter((c) => (archivAnzeigen ? !!c.archived : !c.archived))
+    .sort((a, b) => b.updatedAt - a.updatedAt);
   // Filter + Zaehler kommen aus lib.ts (getestet). Die Zähler stehen im Chip, damit
   // sofort sichtbar ist, wie viele Verläufe hinter welcher Ansicht liegen.
   const sourceCounts = chatSourceCounts(mergedChats);
@@ -5042,11 +5020,16 @@ export default function App() {
       (c) => ((c.title || "") + " " + (c.preview || "")).toLowerCase().includes(lower) || fullText.has(c.id),
     );
   })();
-  // Wie ChatGPT: angeheftete Chats stehen oben unter der Ueberschrift "Angeheftet".
+  // Wie ChatGPT: angeheftete Chats oben unter der Ueberschrift "Angeheftet",
+  // danach die mit Stern unter "Stern", dann der Rest nach Zeit.
   const orderedChats = [...searchedChats].sort(
-    (a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.updatedAt - a.updatedAt,
+    (a, b) =>
+      Number(!!b.pinned) - Number(!!a.pinned) ||
+      Number(!!b.starred) - Number(!!a.starred) ||
+      b.updatedAt - a.updatedAt,
   );
   const firstPinnedId = orderedChats.find((c) => c.pinned)?.id || null;
+  const firstStarredId = orderedChats.find((c) => !c.pinned && c.starred)?.id || null;
 
   // Tastatur oeffnen: die Liste selbst resized nicht (der Eingabebalken macht das),
   // deshalb bleibt die letzte Bubble sonst hinter der Tastatur. ChatGPT haelt sie
@@ -5578,6 +5561,12 @@ export default function App() {
                         <View style={styles.attachSheetIcon}><Ionicons name="color-palette-outline" size={22} color={colors.accent} /></View>
                         <Text style={styles.attachSheetLabel}>Bild erstellen</Text>
                       </Pressable>
+                      {/* S7: Sprachmodus sass frueher als eigener Knopf neben dem Eingabefeld;
+                          er gehoert wie bei ChatGPT ins "+"-Menue. */}
+                      <Pressable onPress={() => { setAttachOpen(false); haptic("light"); setVoiceOpen(true); }} style={styles.attachSheetItem} accessibilityRole="button" accessibilityLabel="Sprachmodus: Sprache zu Sprache">
+                        <View style={styles.attachSheetIcon}><Ionicons name="radio-outline" size={22} color={colors.accent} /></View>
+                        <Text style={styles.attachSheetLabel}>Sprachmodus</Text>
+                      </Pressable>
                     </View>
                     <Pressable onPress={() => setAttachOpen(false)} style={styles.attachSheetCancel} accessibilityRole="button" accessibilityLabel="Abbrechen">
                       <Text style={styles.attachSheetCancelText}>Abbrechen</Text>
@@ -5585,87 +5574,58 @@ export default function App() {
                   </Pressable>
                 </Pressable>
               </Modal>
-              <View style={styles.counterRow}>
-                <CharacterCounter value={input} />
-              </View>
               <View style={styles.inputBar}>
-                {isThisChatBusy ? (
-                  <Pressable onPress={() => abort(activeChatId || undefined)} style={[styles.micBtn, styles.stopBtn]} accessibilityLabel="Antwort stoppen">
-                    <Ionicons name="stop" size={16} color="#ffffff" />
-                  </Pressable>
-                ) : (
-                  <Animated.View style={{ transform: [{ scale: micPulse }] }}>
-                    <Pressable onPress={toggleMic} style={[styles.micBtn, listening && styles.micBtnActive]} accessibilityLabel={listening ? "Diktat beenden" : "Diktieren"}>
-                      <Ionicons name="mic" size={18} color={listening ? "#ffffff" : colors.text} />
+                {/* S7: Composer wie ChatGPT — rundes "+" links oeffnet das Anhang-Menue,
+                    das Pill-Feld rechts traegt Eingabe, Diktat und Senden. */}
+                <Pressable onPress={() => setAttachOpen((o) => !o)} style={styles.composerPlus} accessibilityRole="button" accessibilityLabel={attachOpen ? "Anhang-Menü schließen" : "Dateien und mehr hinzufügen"}>
+                  <Ionicons name={attachOpen ? "close" : "add"} size={24} color={colors.text} />
+                </Pressable>
+                <View style={styles.composerField}>
+                  <TextInput
+                    style={styles.composerInput}
+                    value={input}
+                    onChangeText={setInput}
+                    placeholder="Nachricht an KittyAI …"
+                    placeholderTextColor={colors.muted}
+                    multiline
+                    textAlignVertical="top"
+                    autoCapitalize="sentences"
+                    autoCorrect
+                    spellCheck
+                    scrollEnabled
+                    onSubmitEditing={() => send()}
+                    // ChatGPT-Verhalten: Return SENDET (statt Zeilenumbruch einzufügen),
+                    // Tastatur bleibt offen. Zeilenumbruch weiter über die Grow-Höhe (max 120pt).
+                    submitBehavior="submit"
+                    returnKeyType="send"
+                    accessibilityLabel="Nachricht an KittyAI"
+                  />
+                  {isThisChatBusy ? (
+                    <Pressable onPress={() => abort(activeChatId || undefined)} style={[styles.micBtn, styles.stopBtn]} accessibilityLabel="Antwort stoppen">
+                      <Ionicons name="stop" size={16} color="#ffffff" />
+                    </Pressable>
+                  ) : (
+                    <Animated.View style={{ transform: [{ scale: micPulse }] }}>
+                      <Pressable onPress={toggleMic} style={[styles.micBtn, listening && styles.micBtnActive]} accessibilityLabel={listening ? "Diktat beenden" : "Diktieren"}>
+                        <Ionicons name="mic" size={18} color={listening ? "#ffffff" : colors.text} />
+                      </Pressable>
+                    </Animated.View>
+                  )}
+                  <Animated.View style={{ transform: [{ scale: sendScale }] }}>
+                    <Pressable
+                      onPress={() => send()}
+                      accessibilityLabel="Nachricht senden"
+                      onPressIn={() => Animated.spring(sendScale, { toValue: 0.88, useNativeDriver: true, friction: 6 }).start()}
+                      onPressOut={() => Animated.spring(sendScale, { toValue: 1, useNativeDriver: true, friction: 6 }).start()}
+                      disabled={isThisChatBusy || (!input.trim() && !pendingImages.length && !pendingFiles.length && !pendingDocuments.length)}
+                      style={[styles.sendBtn, (isThisChatBusy || (!input.trim() && !pendingImages.length && !pendingFiles.length && !pendingDocuments.length)) && styles.sendBtnDisabled]}
+                    >
+                      <Ionicons name="arrow-up" size={20} color="#ffffff" />
                     </Pressable>
                   </Animated.View>
-                )}
-                {/* Sprachmodus (Sprache-zu-Sprache): antippen -> zuhoeren -> Antwort wird
-                    gesprochen -> Mikro geht wieder auf. Sitzt bewusst NEBEN dem Diktat-Mikrofon. */}
-                <Pressable
-                  onPress={() => { haptic("light"); setVoiceOpen(true); }}
-                  style={[styles.micBtn, voiceOpen && styles.micBtnActive]}
-                  accessibilityLabel="Sprachmodus: Sprache zu Sprache"
-                >
-                  <Ionicons name="radio-outline" size={18} color={voiceOpen ? "#ffffff" : colors.accent} />
-                </Pressable>
-                <Pressable onPress={() => setAttachOpen((o) => !o)} style={styles.micBtn} accessibilityLabel={attachOpen ? "Anhang-Menü schließen" : "Anhang hinzufügen"}>
-                  <Ionicons name={attachOpen ? "close" : "add"} size={22} color={colors.accent} />
-                </Pressable>
-                <TextInput
-                  style={styles.input}
-                  value={input}
-                  onChangeText={setInput}
-                  placeholder="Nachricht an KittyAI …"
-                  placeholderTextColor={colors.muted}
-                  multiline
-                  textAlignVertical="top"
-                  autoCapitalize="sentences"
-                  autoCorrect
-                  spellCheck
-                  scrollEnabled
-                  onSubmitEditing={() => send()}
-                  // ChatGPT-Verhalten: Return SENDET (statt Zeilenumbruch einzufügen),
-                  // Tastatur bleibt offen. Zeilenumbruch weiter über die Grow-Höhe (max 120pt).
-                  submitBehavior="submit"
-                  returnKeyType="send"
-                  accessibilityLabel="Nachricht an KittyAI"
-                />
-                <Animated.View style={{ transform: [{ scale: sendScale }] }}>
-                  <Pressable
-                    onPress={() => send()}
-                    accessibilityLabel="Nachricht senden"
-                    onPressIn={() => Animated.spring(sendScale, { toValue: 0.88, useNativeDriver: true, friction: 6 }).start()}
-                    onPressOut={() => Animated.spring(sendScale, { toValue: 1, useNativeDriver: true, friction: 6 }).start()}
-                    disabled={isThisChatBusy || (!input.trim() && !pendingImages.length && !pendingFiles.length && !pendingDocuments.length)}
-                    style={[styles.sendBtn, (isThisChatBusy || (!input.trim() && !pendingImages.length && !pendingFiles.length && !pendingDocuments.length)) && styles.sendBtnDisabled]}
-                  >
-                    <Ionicons name="arrow-up" size={20} color="#ffffff" />
-                  </Pressable>
-                </Animated.View>
+                </View>
               </View>
-              <View style={styles.modelBar}>
-                <Pressable onPress={() => setModelMenuOpen(true)} style={styles.modelBarChip} hitSlop={6} accessibilityRole="button" accessibilityLabel="Modell wählen">
-                  <Ionicons name="hardware-chip-outline" size={13} color={colors.muted} />
-                  <Text style={styles.modelBarText} numberOfLines={1}>{modelOptions().find((o) => o.key === activeModel)?.label ?? "FLASH"}</Text>
-                  <Ionicons name="chevron-down" size={12} color={colors.muted} />
-                </Pressable>
-                {/* Auto-Modus (wie Claude Codes auto mode): an = Werkzeuge laufen ohne
-                    Freigabe-Karten. Punkt + Farbe als Zustandsanzeige, Rest wie der
-                    Modell-Chip — bewusst kein zusaetzliches Menue. */}
-                <Pressable
-                  onPress={() => void toggleAutoMode()}
-                  style={[styles.modelBarChip, autoMode && styles.autoModeChipOn]}
-                  hitSlop={6}
-                  accessibilityRole="switch"
-                  accessibilityState={{ checked: autoMode }}
-                  accessibilityLabel="Auto-Modus"
-                  accessibilityHint="Werkzeuge ohne Freigabe-Karten ausführen"
-                >
-                  <View style={[styles.autoModeDot, autoMode && styles.autoModeDotOn]} />
-                  <Text style={[styles.modelBarText, autoMode && styles.autoModeTextOn]}>Auto</Text>
-                </Pressable>
-              </View>
+
               <Text style={styles.disclaimer}>KittyAI kann Fehler machen — wichtige Informationen prüfen.</Text>
             </KeyboardAvoidingView>
     </>
@@ -5701,6 +5661,17 @@ export default function App() {
               <Pressable onPress={() => syncServerChats()} style={styles.srcFilterChip} hitSlop={6} accessibilityRole="button" accessibilityLabel="Server-Chats neu laden">
                 <Ionicons name="refresh" size={13} color={colors.muted} />
               </Pressable>
+              {/* S7: Archiv-Ansicht (archivierte Chats sind sonst ausgeblendet) */}
+              <Pressable
+                onPress={() => setArchivAnzeigen((v) => !v)}
+                style={[styles.srcFilterChip, archivAnzeigen && styles.srcFilterChipActive]}
+                hitSlop={4}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: archivAnzeigen }}
+                accessibilityLabel={archivAnzeigen ? "Archiv ausgeblendet anzeigen" : "Archiv anzeigen"}
+              >
+                <Text style={[styles.srcFilterText, archivAnzeigen && styles.srcFilterTextActive]}>{`Archiv ${archivAnzahl}`}</Text>
+              </Pressable>
               {/* Werkzeug-Zeilen im Turn-Volltext ("· Werkzeug: bash") an/aus */}
               <Pressable
                 onPress={() => setShowTurnToolLines((v) => !v)}
@@ -5733,6 +5704,9 @@ export default function App() {
                   {p.item.pinned && p.item.id === firstPinnedId ? (
                     <Text style={styles.sectionLabel}>Angeheftet</Text>
                   ) : null}
+                  {p.item.starred && !p.item.pinned && p.item.id === firstStarredId ? (
+                    <Text style={styles.sectionLabel}>Stern</Text>
+                  ) : null}
                   {renderChatItem(p)}
                 </SichererBlock>
               )}
@@ -5745,10 +5719,25 @@ export default function App() {
               contentContainerStyle={styles.listContent}
               ListEmptyComponent={
                 <View style={styles.empty}>
-                  <Text style={styles.emptyTitle}>Noch keine Chats</Text>
-                  <Text style={styles.emptyText}>
-                    Starte deine erste Unterhaltung –{"\n"}tippe oben auf „Neu".
-                  </Text>
+                  <Text style={styles.emptyTitle}>{archivAnzeigen ? "Archiv ist leer" : "Womit kann ich dir helfen?"}</Text>
+                  {archivAnzeigen ? null : (
+                    <>
+                      <Text style={styles.emptyText}>Neue Unterhaltung oder einen Vorschlag antippen:</Text>
+                      <View style={styles.suggestionRow}>
+                        {["Recherchiere etwas für mich", "Fasse den Tag zusammen", "Schreibe mir eine Nachricht", "Erkläre mir ein Thema"].map((s) => (
+                          <Pressable
+                            key={s}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Vorschlag: ${s}`}
+                            onPress={() => { newChat(); setInput(s); }}
+                            style={styles.suggestionChip}
+                          >
+                            <Text style={styles.suggestionChipText}>{s}</Text>
+                          </Pressable>
+                        ))}
+                      </View>
+                    </>
+                  )}
                 </View>
               }
             />
@@ -5769,67 +5758,57 @@ export default function App() {
       />
 
       <View style={styles.header}>
-        {activeChatId && tab === "chats" ? (
-          <Pressable onPress={() => openChat(null)} style={styles.backBtn} hitSlop={8} accessibilityRole="button" accessibilityLabel="Zurück">
-            <Ionicons name="chevron-back" size={24} color={colors.accent} />
-          </Pressable>
-        ) : (
-          <View style={styles.logo}>
-            <Text style={styles.logoText}>K</Text>
-          </View>
-        )}
-        <View style={styles.headerTitles}>
-          <View style={styles.headerTitleRow}>
-            <Text style={styles.headerTitle} numberOfLines={1}>
-              {activeChatId && tab === "chats" ? activeChat?.title || "Chat" : "KittyAI"}
-            </Text>
-            {activeChatId && tab === "chats" && chatUsage && chatUsage.tokens > 0 ? (
-              <Pressable onPress={() => { void refreshUsage(activeChatId, true); }} style={styles.usagePill} hitSlop={6} accessibilityRole="button" accessibilityLabel="Verbrauch dieses Chats, antippen zum Aktualisieren">
-                <Text style={styles.usagePillText} numberOfLines={1}>
-                  {fmtTokens(chatUsage.tokens)} · {fmtUsd(chatUsage.cost)}
-                </Text>
-              </Pressable>
-            ) : null}
-          </View>
+        {/* Gleiche Breite links wie rechts (2 Icons), damit der Titel wirklich mittig steht. */}
+        <View style={styles.headerSide}>
           {activeChatId && tab === "chats" ? (
-            <Text style={styles.usageSub} numberOfLines={1}>
-              {balance && balance.ok && balance.total != null
-                ? `DeepSeek-Guthaben ${fmtUsd(balance.total)}`
-                : usageLoading ? "Verbrauch wird geladen …"
-                  : balance && balance.error ? `Guthaben nicht abrufbar: ${balance.error}` : "DeepSeek-Guthaben nicht abrufbar"}
-            </Text>
-          ) : (
-            <Text style={styles.usageSub} numberOfLines={1} onPress={() => { void refreshUsage(null, true); }}>
-              {balance && balance.ok && balance.total != null
-                ? `DeepSeek ${fmtUsd(balance.total)} übrig${totalUsage && totalUsage.byProvider && totalUsage.byProvider.deepseek ? ` · ${fmtUsd(totalUsage.byProvider.deepseek.cost)} verbraucht` : ""}`
-                : usageLoading ? "Guthaben wird geladen …"
-                  : balance && balance.error ? `Guthaben nicht abrufbar: ${balance.error}` : "Guthaben nicht abrufbar"}
-            </Text>
-          )}
-        </View>
-        <View style={styles.headerActions}>
-          {activeChatId && tab === "chats" ? (
-            <Pressable onPress={() => void handoffToNewChat()} style={styles.chip} hitSlop={6} accessibilityRole="button" accessibilityLabel="Neuen Chat mit Kontext aus diesem Chat starten">
-              <Ionicons name="git-branch-outline" size={16} color={colors.accent} />
+            <Pressable onPress={() => openChat(null)} style={styles.headerIconBtn} hitSlop={8} accessibilityRole="button" accessibilityLabel="Zurück">
+              <Ionicons name="chevron-back" size={24} color={colors.text} />
             </Pressable>
           ) : null}
-          {activeChatId && tab === "chats" ? (
-            <Pressable onPress={() => deleteChat(activeChatId)} style={styles.chip} hitSlop={6} accessibilityLabel="Chat löschen">
-              <Ionicons name="trash-outline" size={16} color={colors.danger} />
-            </Pressable>
-          ) : (
-            <Pressable onPress={() => newChat()} style={[styles.chip, styles.chipNew]} hitSlop={6} accessibilityLabel="Neuer Chat">
-              <View style={styles.chipRow}>
-                <Ionicons name="add" size={15} color="#fff" />
-                <Text style={styles.chipNewText}>Neu</Text>
-              </View>
+        </View>
+        {/* S7: Kopfzeile wie ChatGPT — kein Logo, keine Guthaben-Zeile, Titel zentriert,
+            rechts nur Neu (Stift) und "…" (Verbrauch, Vorlesen, Loeschen, Einstellungen). */}
+        <View style={styles.headerTitles}>
+          <Text style={[styles.headerTitle, activeChatId && tab === "chats" ? styles.headerTitleCentered : null]} numberOfLines={1}>
+            {activeChatId && tab === "chats" ? activeChat?.title || "Chat" : "KittyAI"}
+          </Text>
+          {/* S7: Modellwahl sitzt wie bei ChatGPT als kleine Unterzeile im Kopf,
+              nicht in einer eigenen Leiste ueber dem Composer. */}
+          {tab === "chats" ? (
+            <View style={styles.headerSubRow}>
+              <Pressable onPress={() => setModelMenuOpen(true)} style={styles.modelBarChip} hitSlop={6} accessibilityRole="button" accessibilityLabel="Modell wählen">
+                <Text style={styles.modelBarText} numberOfLines={1}>{modelOptions().find((o) => o.key === activeModel)?.label ?? "FLASH"}</Text>
+                <Ionicons name="chevron-down" size={11} color={colors.muted} />
+              </Pressable>
+              {/* Auto-Modus (wie Claude Codes auto mode): an = Werkzeuge laufen ohne
+                  Freigabe-Karten. Punkt + Farbe als Zustandsanzeige. */}
+              <Pressable
+                onPress={() => void toggleAutoMode()}
+                style={[styles.modelBarChip, autoMode && styles.autoModeChipOn]}
+                hitSlop={6}
+                accessibilityRole="switch"
+                accessibilityState={{ checked: autoMode }}
+                accessibilityLabel="Auto-Modus"
+                accessibilityHint="Werkzeuge ohne Freigabe-Karten ausführen"
+              >
+                <View style={[styles.autoModeDot, autoMode && styles.autoModeDotOn]} />
+                <Text style={[styles.modelBarText, autoMode && styles.autoModeTextOn]}>Auto</Text>
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
+        <View style={styles.headerActions}>
+          {activeChatId && tab === "chats" ? null : (
+            <Pressable onPress={() => newChat()} style={styles.headerIconBtn} hitSlop={6} accessibilityRole="button" accessibilityLabel="Neuer Chat">
+              <Ionicons name="create-outline" size={21} color={colors.text} />
             </Pressable>
           )}
-          <Pressable onPress={() => setSpeak((s) => !s)} style={[styles.iconBtn, speak && styles.chipActive]} hitSlop={6} accessibilityLabel={speak ? "Antworten vorlesen: an" : "Antworten vorlesen: aus"}>
-            <Ionicons name={speak ? "volume-high-outline" : "chatbubble-outline"} size={17} color={speak ? colors.accent : colors.text} />
+          <Pressable onPress={() => setMoreOpen(true)} style={styles.headerIconBtn} hitSlop={6} accessibilityRole="button" accessibilityLabel="Mehr Optionen">
+            <Ionicons name="ellipsis-horizontal" size={21} color={colors.text} />
           </Pressable>
         </View>
       </View>
+
 
       <TabsHeader
         items={[
@@ -6004,7 +5983,101 @@ export default function App() {
       )}
 
       {/* Modell-Auswahl (Bottom-Sheet) */}
+      {/* S7: Aktions-Menue einer Chat-Zeile (ersetzt die bisherige Knoepfchen-Reihe). */}
+      <Modal visible={!!chatMenuId} transparent animationType="fade" onRequestClose={() => setChatMenuId(null)}>
+        <Pressable style={styles.sheetBackdrop} onPress={() => setChatMenuId(null)} accessibilityRole="button" accessibilityLabel="Chat-Menü schließen">
+          <Pressable style={styles.moreSheet} onPress={() => {}}>
+            <View style={styles.attachSheetHandle} />
+            {(() => {
+              const c = chatMenuId ? (chats.find((x) => x.id === chatMenuId) || remoteChats.find((x) => x.id === chatMenuId)) : null;
+              if (!c) return null;
+              const zu = (fn: () => void) => () => { setChatMenuId(null); fn(); };
+              return (
+                <>
+                  <Text style={styles.moreInfo} numberOfLines={1}>{c.title || "Chat"}</Text>
+                  {c.readOnly ? null : (
+                    <Pressable style={styles.moreRow} onPress={zu(() => { void setChatMark(c.id, "pinned", !c.pinned); })} accessibilityRole="button" accessibilityLabel={c.pinned ? "Anheftung lösen" : "Chat anheften"}>
+                      <Ionicons name={c.pinned ? "pin" : "pin-outline"} size={18} color={colors.text} />
+                      <Text style={styles.moreRowText}>{c.pinned ? "Anheftung lösen" : "Anheften"}</Text>
+                    </Pressable>
+                  )}
+                  {c.readOnly ? null : (
+                    <Pressable style={styles.moreRow} onPress={zu(() => { void setChatMark(c.id, "starred", !c.starred); })} accessibilityRole="button" accessibilityLabel={c.starred ? "Stern entfernen" : "Chat mit Stern markieren"}>
+                      <Ionicons name={c.starred ? "star" : "star-outline"} size={18} color={colors.text} />
+                      <Text style={styles.moreRowText}>{c.starred ? "Stern entfernen" : "Mit Stern markieren"}</Text>
+                    </Pressable>
+                  )}
+                  {c.readOnly ? null : (
+                    <Pressable style={styles.moreRow} onPress={zu(() => { void setChatMark(c.id, "archived", !c.archived); })} accessibilityRole="button" accessibilityLabel={c.archived ? "Aus dem Archiv holen" : "Chat archivieren"}>
+                      <Ionicons name={c.archived ? "arrow-undo-outline" : "archive-outline"} size={18} color={colors.text} />
+                      <Text style={styles.moreRowText}>{c.archived ? "Aus dem Archiv holen" : "Archivieren"}</Text>
+                    </Pressable>
+                  )}
+                  {c.readOnly ? null : (
+                    <Pressable style={styles.moreRow} onPress={zu(() => { setRenameChatId(c.id); setRenameInput(c.title || ""); })} accessibilityRole="button" accessibilityLabel="Bearbeiten">
+                      <Ionicons name="pencil" size={18} color={colors.text} />
+                      <Text style={styles.moreRowText}>Umbenennen</Text>
+                    </Pressable>
+                  )}
+                  {c.readOnly ? null : (
+                    <Pressable style={styles.moreRow} onPress={zu(() => setAssignChatId(c.id))} accessibilityRole="button" accessibilityLabel="In Ordner verschieben">
+                      <Ionicons name="folder-outline" size={18} color={colors.text} />
+                      <Text style={styles.moreRowText}>In Ordner verschieben</Text>
+                    </Pressable>
+                  )}
+                  <Pressable style={styles.moreRow} onPress={zu(() => (c.remote || c.readOnly ? deleteRemoteChat(c) : deleteChat(c.id)))} accessibilityRole="button" accessibilityLabel="Chat löschen">
+                    <Ionicons name="trash-outline" size={18} color={colors.danger} />
+                    <Text style={[styles.moreRowText, styles.moreRowDanger]}>Löschen</Text>
+                  </Pressable>
+                </>
+              );
+            })()}
+          </Pressable>
+        </Pressable>
+      </Modal>
+
       <SettingsSheet visible={settingsOpen} onClose={() => setSettingsOpen(false)} serverUrl={serverUrl} authHeaders={authHeaders} chatId={activeChatId} onSettings={(st) => setUiSettings({ showActivity: st.showActivity !== false, showThinking: st.showThinking !== false })} />
+
+      {/* S7: "…"-Menue — buendelt die frueheren Kopfzeilen-Knoepfe wie bei ChatGPT. */}
+      <Modal visible={moreOpen} transparent animationType="fade" onRequestClose={() => setMoreOpen(false)}>
+        <Pressable style={styles.sheetBackdrop} onPress={() => setMoreOpen(false)} accessibilityRole="button" accessibilityLabel="Mehr-Optionen schließen">
+          <Pressable style={styles.moreSheet} onPress={() => {}}>
+            <View style={styles.attachSheetHandle} />
+            {activeChatId && tab === "chats" ? (
+              <Pressable style={styles.moreRow} onPress={() => { setMoreOpen(false); void handoffToNewChat(); }} accessibilityRole="button" accessibilityLabel="Neuen Chat mit Kontext aus diesem Chat starten">
+                <Ionicons name="git-branch-outline" size={18} color={colors.text} />
+                <Text style={styles.moreRowText}>Neuer Chat mit diesem Kontext</Text>
+              </Pressable>
+            ) : null}
+            {activeChatId && tab === "chats" ? (
+              <Pressable style={styles.moreRow} onPress={() => { setMoreOpen(false); deleteChat(activeChatId); }} accessibilityRole="button" accessibilityLabel="Chat löschen">
+                <Ionicons name="trash-outline" size={18} color={colors.danger} />
+                <Text style={[styles.moreRowText, styles.moreRowDanger]}>Chat löschen</Text>
+              </Pressable>
+            ) : null}
+            <Pressable style={styles.moreRow} onPress={() => { setSpeak((s) => !s); setMoreOpen(false); }} accessibilityRole="button" accessibilityLabel={speak ? "Antworten vorlesen: an" : "Antworten vorlesen: aus"}>
+              <Ionicons name={speak ? "volume-high-outline" : "volume-low-outline"} size={18} color={colors.text} />
+              <Text style={styles.moreRowText}>Antworten vorlesen: {speak ? "an" : "aus"}</Text>
+            </Pressable>
+            <Pressable style={styles.moreRow} onPress={() => { setMoreOpen(false); setSettingsOpen(true); }} accessibilityRole="button" accessibilityLabel="Einstellungen öffnen">
+              <Ionicons name="settings-outline" size={18} color={colors.text} />
+              <Text style={styles.moreRowText}>Einstellungen</Text>
+            </Pressable>
+            <Pressable style={styles.moreRow} onPress={() => { void refreshUsage(activeChatId, true); }} accessibilityRole="button" accessibilityLabel="Verbrauch aktualisieren">
+              <Ionicons name="refresh-outline" size={18} color={colors.text} />
+              <Text style={styles.moreRowText}>Verbrauch aktualisieren</Text>
+            </Pressable>
+            {/* Die frueheren Kopfzeilen-Zeilen (Guthaben/Verbrauch) stehen jetzt hier. */}
+            <Text style={styles.moreInfo} numberOfLines={2}>
+              {activeChatId && chatUsage && chatUsage.tokens > 0 ? `Dieser Chat: ${fmtTokens(chatUsage.tokens)} · ${fmtUsd(chatUsage.cost)} · ` : ""}
+              {balance && balance.ok && balance.total != null
+                ? `DeepSeek-Guthaben ${fmtUsd(balance.total)}`
+                : usageLoading ? "Verbrauch wird geladen …"
+                  : balance && balance.error ? `Guthaben nicht abrufbar: ${balance.error}` : "Guthaben nicht abrufbar"}
+            </Text>
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       <Modal visible={modelMenuOpen} transparent animationType="fade" onRequestClose={() => setModelMenuOpen(false)}>
         <Pressable style={styles.sheetBackdrop} onPress={() => setModelMenuOpen(false)} accessibilityRole="button" accessibilityLabel="Modell-Menü schließen">

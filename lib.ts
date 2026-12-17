@@ -568,7 +568,7 @@ export const MAX_STORED_TEXT_CHARS = 12_000;
  *  aus `GET /api/session/:id` nachgeladen (siehe `healTruncatedMessages`). */
 export const LOCAL_TRUNC_MARKER = "\n\n… (gekürzt gespeichert — Volltext lädt beim Öffnen nach)";
 /** Ab hier wird ein Chat nicht weiter verkleinert (letzte Nachrichten bleiben). */
-export const MIN_COMPACT_MESSAGES = 8;
+const MIN_COMPACT_MESSAGES = 8;
 
 /**
  * Komprimiert den lokalen Chat-Store: **kein Chat wird gelöscht**.
@@ -1006,7 +1006,7 @@ export function hasLocalTruncation(text: string): boolean {
 }
 
 /** Lokal gekappten Text ohne Marker (nur der gespeicherte Kopf). */
-export function stripLocalTruncation(text: string): string {
+function stripLocalTruncation(text: string): string {
   const t = String(text ?? "");
   const i = t.lastIndexOf(LOCAL_TRUNC_MARKER.trim());
   return i >= 0 ? t.slice(0, i) : t;
@@ -1062,12 +1062,12 @@ export type OpenedStore = {
   getItem(key: string): Promise<string | null>;
   setItem(key: string, value: string): Promise<unknown>;
 };
-export const OPENED_KEY_PREFIX = "pi.opened.v1";
-export function openedKey(chatId: string): string {
+const OPENED_KEY_PREFIX = "pi.opened.v1";
+function openedKey(chatId: string): string {
   return `${OPENED_KEY_PREFIX}.${chatId || "default"}`;
 }
 /** Kaputtes/leeres JSON → leere Liste (nie werfen). */
-export function parseOpenedIds(raw: string | null): string[] {
+function parseOpenedIds(raw: string | null): string[] {
   if (!raw) return [];
   try {
     const v = JSON.parse(raw);
@@ -1139,7 +1139,7 @@ export function deriveTitle(raw: string, maxChars = 48): string {
 const MD_IMAGE_MAX_B64 = 2_000_000;
 
 /** data:image/*-Base64 (nur echte Bildtypen, begrenzte Länge). */
-export function isDataImage(uri: string): boolean {
+function isDataImage(uri: string): boolean {
   const s = String(uri || "").trim();
   if (!s || s.length > MD_IMAGE_MAX_B64) return false;
   return /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(s);
@@ -1194,7 +1194,7 @@ export function fileExtOf(uri: string): string {
 }
 
 /** Wochentagsnamen, Index 0 = Montag (wie der Reha-Server plan.strength_days). */
-export const REHA_DOW = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
+const REHA_DOW = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
 
 /**
  * Wochentagsname des Reha-Tags aus dem Zustand.
@@ -1694,9 +1694,9 @@ export function chatWindowHidden<T>(messages: T[], window: number): number {
 }
 
 /** Ab diesem Abstand (pt) zum Listenanfang gilt „der Nutzer ist oben angekommen“. */
-export const AUTO_OLDER_TRIGGER_PX = 150;
+const AUTO_OLDER_TRIGGER_PX = 150;
 /** Mindestpause zwischen zwei automatischen Nachlade-Schritten (ms). */
-export const AUTO_OLDER_COOLDOWN_MS = 400;
+const AUTO_OLDER_COOLDOWN_MS = 400;
 
 /**
  * Soll beim Hochscrollen automatisch der nächste Verlaufsblock geladen werden?

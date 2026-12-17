@@ -140,7 +140,7 @@ export function StreamingCursor() {
     return () => loop.stop();
   }, [opacity]);
   return (
-    <Animated.Text style={{ opacity, color: colors.accent, fontSize: 17, lineHeight: 22, fontWeight: "600" }}>
+    <Animated.Text style={{ opacity, color: colors.accent, fontSize: 15, lineHeight: 22, fontWeight: "600" }}>
       ▍
     </Animated.Text>
   );
