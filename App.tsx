@@ -20,7 +20,6 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  TextStyle,
   View,
   useWindowDimensions,
 } from "react-native";
@@ -30,7 +29,6 @@ import VoiceMode from "./VoiceMode";
 import { openTokenGate, setGateToken } from "./tokenGate";
 import { CHAT_WINDOW_INIT, CHAT_WINDOW_MAX, CHAT_WINDOW_STEP, chatWindowHidden, chatWindowSlice, mirrorOffset, nextAutoWindow, nextManualWindow, shouldAutoLoadOlder } from "./lib";
 import { SPEECH_LANG, SPEECH_RESTART_MS, cleanForSpeech, speechErrorText, voiceHooks } from "./voice";
-import { turnLabel } from "./lib/elapsed";
 import { pollTurn } from "./resume";
 // Sprint S6: Entscheidung "Turn eines anderen Geraets anhaengen" (testbar in lib.ts).
 import { planCrossDeviceAttach, attachUrl } from "./lib";
@@ -42,7 +40,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as SecureStore from "./secureCompat";
 import * as AppleAuthentication from "expo-apple-authentication";
 import * as Clipboard from "expo-clipboard";
-import { secureGet, secureSet, SecureStoreError } from "./secureStore";
+import { secureSet, SecureStoreError } from "./secureStore";
 import Constants from "expo-constants";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
@@ -51,7 +49,7 @@ import LoginScreen from "./LoginScreen";
 import { preloadFonts } from "./fonts";
 import { perfAdd, perfEnd, perfStart, takePerfSamples, moduleStartedAt } from "./perf";
 import { ScrollPilot } from "./scrollPilot";
-import { Utf8Decoder, SseParser, argSummary, breakLongLines, breakUnbreakable, relativeTime, uid, cronLabel, presetCron, WEEKDAYS_DE, toolMeta, applyPermission, classifyError, isRetryable, deriveTitle, absoluteImageUri, setImageBaseUrl, tooTall, normalizeBlankRuns, stripDilFences, isBlankAiMessage, compactChatsForStorage, preferServerAttachments, shouldResumeLive, mergeServerTail, longestTurnText, turnTextOfLastTurn, collapseTurnBubbles, INCOMPLETE_TURN_HINT, TURN_SEGMENT_SEP, sanitizeLoadedMessages, stripErrorFlags, filterChatsBySource, chatSourceCounts, modelSections, modelSheetMaxHeight, type ModelOption, MAX_BUBBLE_PT, BUBBLE_PREVIEW_PT, COLLAPSED_HINT, shouldCollapseBubble, healTruncatedMessages, createOpenedRegistry, isRestartErrorKind, isRestartErrorText, RESTART_RELOAD_DELAYS_MS, type ChatSourceFilter, type CronPreset, type PermissionRequest, mergeServerChats, naechsteRemoteListe, remoteCachePayload, saubererChatTitel, saubereVorschau, saubererServerKey, istBreitLayout, splitListenBreite, type SyncChatLike, defaultSettings, normalizeSettings, overlayLocalSettings, settingsServerKeys, normalizeSources, fontScaleFor, keepUserTurnsBefore, type KittySettings } from "./lib";
+import { Utf8Decoder, SseParser, argSummary, breakLongLines, relativeTime, uid, presetCron, toolMeta, applyPermission, classifyError, isRetryable, deriveTitle, setImageBaseUrl, tooTall, normalizeBlankRuns, compactChatsForStorage, preferServerAttachments, shouldResumeLive, mergeServerTail, longestTurnText, turnTextOfLastTurn, collapseTurnBubbles, INCOMPLETE_TURN_HINT, TURN_SEGMENT_SEP, sanitizeLoadedMessages, stripErrorFlags, filterChatsBySource, chatSourceCounts, modelSections, modelSheetMaxHeight, type ModelOption, MAX_BUBBLE_PT, BUBBLE_PREVIEW_PT, COLLAPSED_HINT, shouldCollapseBubble, healTruncatedMessages, createOpenedRegistry, isRestartErrorKind, isRestartErrorText, RESTART_RELOAD_DELAYS_MS, type ChatSourceFilter, type CronPreset, type PermissionRequest, mergeServerChats, naechsteRemoteListe, remoteCachePayload, saubererChatTitel, saubereVorschau, saubererServerKey, istBreitLayout, splitListenBreite, type SyncChatLike, defaultSettings, normalizeSettings, overlayLocalSettings, settingsServerKeys, normalizeSources, fontScaleFor, keepUserTurnsBefore, type KittySettings } from "./lib";
 import { Dil, DilBereich, DilRichText } from "./Dil";
 import { SichererBlock } from "./SichererBlock";
 import { aiFontFamily, colors, monoFontFamily, oaicolors, uiFontFamily } from "./theme";
@@ -63,257 +61,20 @@ import { styles } from "./styles";
 import { SettingsSheet } from "./ui/SettingsSheet";
 import { UiPrefsProvider } from "./ui/UiPrefs";
 import { installGlobalErrorHandlers } from "./crashHandler";
-
-type Activity = { id: string; tool: string; status: "running" | "ok" | "error"; args?: unknown; result?: string };
-type Msg = { id: string; role: "user" | "assistant"; text: string; activity?: Activity[]; permissions?: PermissionRequest[]; images?: { uri: string }[]; attachments?: { kind: string; name: string; sizeKB?: number; url?: string; mime?: string }[]; replyTo?: { text: string }; error?: { type: string; retryable: boolean }; dil?: unknown[]; turnId?: string; incomplete?: boolean; /** Turn-Laufzeit aus dem done-Event (Sprint v04-rest). */ durationMs?: number; /** Quellen des done-Events (nur http(s), max. 8). */ sources?: { url: string; title: string }[] };
-type ChatSource = "app" | "whatsapp" | "terminal";
-type Chat = {
-  id: string;
-  title: string;
-  messages: Msg[];
-  createdAt: number;
-  updatedAt: number;
-  folderId?: string | null;
-  model?: string;
-  /** Woher der Verlauf kommt: App (Server-Session), WhatsApp (GOWA-Bots), Terminal (pi auf dem Hetzner). */
-  source?: ChatSource;
-  /** Nur lesbar (Terminal-Verläufe gehören dem pi-Prozess, WhatsApp-Antworten gehen über WhatsApp). */
-  readOnly?: boolean;
-  /** Liegt (noch) nur auf dem Server, nicht als lokaler Chat auf diesem Gerät. */
-  remote?: boolean;
-  /** Stabile Server-Identität (Session-Dateiname) — verhindert doppelte Einträge. */
-  serverKey?: string;
-  /** Vorschau der letzten Nachricht vom Server (remote-Chats haben noch keinen Verlauf geladen). */
-  preview?: string;
-  /** Titel wurde von Hand gesetzt — der Server-Sync überschreibt ihn nicht. */
-  titleManual?: boolean;
-  /** Lokal wurde nur ein Teil des Verlaufs gespeichert (Auto-Compact). Der Rest wird
-   *  beim Öffnen per /api/session/<id> nachgeladen — der Chat bleibt in der Liste. */
-  bodyCompacted?: boolean;
-  /** Marken (Server: data/chat-marks.json): angeheftet, Stern, Archiv. */
-  pinned?: boolean;
-  starred?: boolean;
-  archived?: boolean;
-};
-type Folder = { id: string; name: string; description: string; parentId: string | null; order: number };
-type Connector = { id: string; name: string; agent: string; description: string; createdAt?: string; enabled?: boolean; command?: string; status?: "ok" | "error" | "timeout" | "unknown" | "disabled"; detail?: string; tools?: number; server?: string; checkedAt?: number };
-type ConnectedPlatform = { id: string; name: string; status: "ok" | "error" | "warning" | "unknown"; detail: string };
-type SkillMeta = { id: string; name: string; description: string };
-type AgentMeta = { id: string; name: string; description: string };
-type WorkflowMeta = { id: string; name: string; cron?: string };
-
-// Antwort von GET /api/turn-state für einen Chat (queueMs/queued ab 29.11.2026).
-type TurnState = {
-  running: boolean;
-  idleMs?: number;
-  ageMs?: number;
-  queueMs?: number;
-  queued?: boolean;
-  turnId?: string;
-};
-
-// Eigenständige Komponente: tickt jede Sekunde, OHNE den ganzen App-Baum neu zu rendern.
-// Die Laufzeit kommt aus dem SERVER (turn-state.ageMs), nicht aus der Mount-Zeit:
-// nach einem App-Neustart hing die Anzeige sonst wieder bei "0s" und ein seit 15 min
-// laufender Turn sah wie ein frisch gestarteter, hängender aus (Befund 29.11.2026).
-function ElapsedLabel({ style, startedAt, waitMs, queued }: { style?: TextStyle; startedAt?: number; waitMs?: number; queued?: boolean }) {
-  const base = startedAt && Number.isFinite(startedAt) && startedAt > 0 ? startedAt : 0;
-  const [now, setNow] = useState(() => Date.now());
-  const [tick, setTick] = useState(0);
-  useEffect(() => {
-    setNow(Date.now());
-    setTick(0);
-    const iv = setInterval(() => {
-      setNow(Date.now());
-      setTick((t) => t + 1);
-    }, 1000);
-    return () => clearInterval(iv);
-  }, [base]);
-  const sec = base ? Math.max(0, Math.floor((now - base) / 1000)) : tick;
-  return (
-    <Text style={style} numberOfLines={1}>
-      {turnLabel(sec, Number(waitMs) || 0, !!queued)}
-    </Text>
-  );
-}
-
-// Fortschrittsbalken für die Kontext-Kompaktierung (Schätzung: ~120s Server-Timeout).
-function CompactionBar() {
-  const [sec, setSec] = useState(0);
-  useEffect(() => {
-    const iv = setInterval(() => setSec((s) => s + 1), 1000);
-    return () => clearInterval(iv);
-  }, []);
-  // Schätzung basiert auf echter Messung: Kompaktierung dauert typisch 5–17s (Ausreißer ~37s).
-  const EST = 20;
-  const pct = Math.min(95, Math.round((sec / EST) * 100));
-  const remaining = Math.max(0, EST - sec);
-  return (
-    <View style={styles.compactionWrap}>
-      <View style={styles.compactionTrack}>
-        <View style={[styles.compactionFill, { width: `${pct}%` }]} />
-      </View>
-      <Text style={styles.thinkingText} numberOfLines={1}>
-        kompaktiere Kontext · {pct}% · noch ca. {remaining}s
-      </Text>
-    </View>
-  );
-}
-
-// Denk-Text als aufklappbarer Block (Volllänge). Standardmäßig eingeklappt,
-// damit die lange Reasoning-Ausgabe KEINE weiße Bubble/Layout-Loop erzeugt —
-// der volle Text ist per Tap erreichbar.
-function ThinkingBlock({ text }: { text: string }) {
-  const [open, setOpen] = useState(false);
-  const trimmed = (text || "").trim();
-  if (!trimmed) return null;
-  return (
-    <View style={styles.thinkingBlock}>
-      <Pressable onPress={() => setOpen((o) => !o)} style={styles.thinkingHeader} hitSlop={6} accessibilityRole="button" accessibilityLabel={open ? "Denkprozess ausblenden" : "Denkprozess anzeigen"}>
-        <Text style={styles.thinkingText} numberOfLines={1}>
-          {open ? "Denkprozess ausblenden" : "Denkprozess anzeigen"}
-        </Text>
-        <Ionicons name={open ? "chevron-up" : "chevron-down"} size={14} color={colors.muted} />
-      </Pressable>
-      {open ? (
-        <ScrollView style={styles.thinkingScroll} nestedScrollEnabled>
-          <Text style={styles.thinkingDetail}>{breakUnbreakable(trimmed, 120)}</Text>
-        </ScrollView>
-      ) : null}
-    </View>
-  );
-}
+// Sprint S8: Typen, Konstanten, reine Helfer und eigenstaendige Anzeige-Bausteine
+// liegen in eigenen Modulen (unveraendert uebernommen, nur verschoben).
+import type { Activity, Msg, ChatSource, Chat, Folder, Connector, ConnectedPlatform, SkillMeta, AgentMeta, WorkflowMeta, TurnState, Task, Schedule } from "./lib/appTypes";
+import { TOKEN_KEY, CHATS_KEY, FOLDERS_KEY, CWD_KEY, STREAM_STATE_KEY, ENDLOS_POLL_MAX, TURN_TOOL_LINES_KEY, CHAT_FILTER_KEY, CHATS_ENC_KEY, REMOTE_CHATS_KEY, FOLDERS_ENC_KEY, STREAM_TIMEOUT_MS, STREAM_STALL_MS, RESUME_POLL_MS, MAX_REPLY_CHARS, MAX_BUFFER_CHARS, MAX_THINKING_CHARS, MAX_FOLDER_NAME_CHARS, MAX_FOLDER_DESC_CHARS, StreamInterrupted, BackgroundDetached, StaleFailureDetached, CHAT_MODEL_OPTIONS, PLUGIN_TABS } from "./lib/appConst";
+import { detectBase, resolveImageList, resolveAttachments, isEmptyAi, secureGetWithRetry, fmtTokens, fmtUsd } from "./lib/appHelpers";
+import { ElapsedLabel, CompactionBar, ThinkingBlock } from "./ui/InfoBlocks";
+import { ChatMenuSheet, MoreSheet, ModelSheet } from "./ui/ChatSheets";
+import { RenameChatModal, FolderModal, AssignFolderSheet } from "./ui/FolderSheets";
+import { PairGateModal } from "./ui/PairGate";
+import { ConnectorsPanel, MetaList } from "./ui/PluginsPanel";
+import { TasksPanel } from "./ui/TasksPanel";
+import { FolderBar } from "./ui/FolderBar";
 
 // Fehlerklassifikation & Titelableitung leben jetzt in ./lib (testbar).
-
-type Task = {
-  id: string;
-  message: string;
-  status: "pending" | "running" | "done" | "error";
-  result?: string;
-  createdAt?: string;
-  doneAt?: string;
-};
-type Schedule = { id: string; message: string; cron: string };
-
-const TOKEN_KEY = "pi-api-token";
-const CHATS_KEY = "pi-chats-v2"; // Legacy-Klartext (nur noch für Migration)
-const FOLDERS_KEY = "pi-folders-v1"; // Legacy-Klartext (nur noch für Migration)
-const CWD_KEY = "pi-cwd";
-const STREAM_STATE_KEY = "pi-stream-state-v1";
-// Der Server meldet "kein laufender Turn", aber die Antwort kam nicht an: nach so vielen
-// Poll-Runden (3 s) Busy aufgeben statt endlos weiterzupollen (Befund 23.11.2026).
-const ENDLOS_POLL_MAX = 3;
-// Werkzeug-Zeilen ("· Werkzeug: bash") im zusammengefügten Turn-Text der Blase.
-// Standard AN; abschaltbar, weil die Blase die Tool-Karten ohnehin separat zeigt.
-const TURN_TOOL_LINES_KEY = "pi-turn-tool-lines-v1";
-const CHAT_FILTER_KEY = "pi-chat-filter-v1"; // zuletzt gewaehlte Chat-Ansicht (Geraet/Server/…) merken
-// Verschlüsselte Ablagen (AES-GCM, Master-Key im Keychain/Keystore via secureStore.ts).
-const CHATS_ENC_KEY = "pi-chats-v2.enc";
-// Server-Chats (andere Geräte/WhatsApp/Terminal) als reine Hüllen — verschlüsselt
-// gespeichert, damit ein Start ohne Netz nicht plötzlich weniger Chats zeigt.
-const REMOTE_CHATS_KEY = "pi-chats-remote-v1.enc";
-const FOLDERS_ENC_KEY = "pi-folders-v1.enc";
-const STREAM_TIMEOUT_MS = 65 * 60 * 1000; // 65 min – über PROMPT_TIMEOUT_MS (60 min), damit der Server-Timeout (fehlgeschlagener Turn) VOR dem Client-Abbruch als Fehler-Event ankommt
-const STREAM_STALL_MS = 45 * 1000; // Kein-Datenfluss-Watchdog: Server pingt alle 15 s → 45 s Stille = Verbindung still gestorben (iOS/Netz tötet Socket ohne EOF). Reconnect/Resume statt ewig hängen.
-// Frist fuer den durabelen Turn-Abruf (resume.ts). Danach gilt der Turn als
-// "laeuft noch" und der 3-s-Session-Sync uebernimmt — keine Fehlerkarte.
-const RESUME_POLL_MS = 4 * 60 * 1000;
-const MAX_REPLY_CHARS = 500000; // OOM-Schutz, hoch genug für echte Antworten (vorher 20 000 → lange Antworten wurden mitten im Wort abgeschnitten)
-const MAX_BUFFER_CHARS = 8 * 1024 * 1024; // SSE-Puffer (ein `done`-Event kann ~135 KB+ tragen)
-const MAX_THINKING_CHARS = 16000; // Denk-Text deckeln (vorher 800 → schnitt Reasoning sichtbar ab)
-const MAX_TITLE_CHARS = 22;
-const MAX_FOLDER_NAME_CHARS = 40;
-const MAX_FOLDER_DESC_CHARS = 200;
-
-// Stream still beendet (EOF ohne terminales done/error, z. B. iOS tötet die
-// SSE-Verbindung im Hintergrund): eigener Fehlertyp, damit send() gezielt mit
-// Resume an der Abbruchstelle fortsetzt statt eine „Netzwerk unterbrochen"-Karte
-// zu zeigen. lastSeq = zuletzt gesehene Sequenznummer (für den Resume-Anker).
-class StreamInterrupted extends Error {
-  readonly lastSeq?: number;
-  constructor(lastSeq?: number) {
-    super("Stream vorzeitig beendet (network)");
-    this.name = "StreamInterrupted";
-    this.lastSeq = lastSeq;
-  }
-}
-
-/**
- * Die App wurde vom Betriebssystem suspendiert (Hintergrund) und hat die Verbindung
- * deshalb SELBST getrennt. Das ist KEIN Netzwerkfehler — der Server-Turn läuft
- * unabhängig weiter (turnRegistry) und wird beim Zurückkehren per REST nachgeladen.
- * ChatGPT und Claude behandeln diesen Fall genauso: stiller Sync statt Fehlerkarte.
- */
-class BackgroundDetached extends Error {
-  constructor() {
-    super("App im Hintergrund — Verbindung bewusst getrennt");
-    this.name = "BackgroundDetached";
-  }
-}
-
-// Server meldet beim Resume reason=stale_failure: der Turn ist endgültig vorbei
-// (alte Fehlermeldung, z. B. „Server wurde neu gestartet" von gestern). Kein Fehler
-// anzeigen — die Session wird nachgeladen, damit die Teilantwort sichtbar ist.
-class StaleFailureDetached extends Error {
-  constructor() {
-    super("Turn ist beendet");
-    this.name = "StaleFailureDetached";
-  }
-}
-
-// Auswählbare Chat-Modelle (Key = Server-Slug, Label = kurze Anzeige).
-// Reihenfolge = Zyklus beim Tippen auf den Chip.
-const CHAT_MODEL_OPTIONS: ModelOption[] = [
-  { key: "pro", label: "PRO" },
-  { key: "flash", label: "FLASH" },
-  // --goeran-options:start--
-  { key: "qwen4", label: "QWEN4" },
-  // --goeran-options:end--
-  // Robotron-Modelle auch offline/ohne /api/models anbieten (Laptop-Tunnel :18444).
-  // deactivated: hängen am Laptop-Tunnel → im UI als INAKTIV markiert, nicht wählbar.
-  { key: "robotron", label: "ROBOTRON", deactivated: true },
-  { key: "robotron2", label: "ROBOTRON2", deactivated: true },
-];
-
-// Plugins-Untertabs (Connectors/Skills/Agenten/Workflows/Tasks).
-const PLUGIN_TABS: { key: "connectors" | "skills" | "agents" | "workflows" | "tasks"; label: string }[] = [
-  { key: "connectors", label: "Connectoren" },
-  { key: "skills", label: "Skills" },
-  { key: "agents", label: "Agenten" },
-  { key: "workflows", label: "Workflows" },
-  { key: "tasks", label: "Tasks" },
-];
-
-// Routinen-Presets (Claude-iOS-„Routines“-Pendant) → 5-Feld-Cron
-const SCHEDULE_PRESETS: { id: CronPreset | "custom"; label: string }[] = [
-  { id: "hourly", label: "Stündlich" },
-  { id: "daily", label: "Täglich" },
-  { id: "weekdays", label: "Wochentags" },
-  { id: "weekend", label: "Wochenende" },
-  { id: "weekly", label: "Wöchentlich" },
-  { id: "monthly", label: "Monatlich" },
-  { id: "custom", label: "Eigene Cron" },
-];
-
-
-
-function detectBase(): string {
-  try {
-    const hostUri = Constants.expoConfig?.hostUri;
-    if (hostUri) {
-      const raw = String(hostUri).replace(/^https?:\/\//, "");
-      const isTunnel = /exp\.direct|exp\.host|u\.expo\.dev|ngrok/i.test(raw);
-      if (isTunnel) {
-        return `https://${raw.replace(/:\d+$/, "")}`;
-      }
-      return `http://${raw}`;
-    }
-  } catch {
-    // ignorieren
-  }
-  return "https://hashtagweinboehla.de/kittyai";
-}
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -324,75 +85,6 @@ Notifications.setNotificationHandler({
     shouldSetBadge: false,
   }),
 });
-
-// Claude-Stil „Tool-Berechtigungskarte“: zeigt pro Werkzeug Icon + deutschen
-// Namen + Status und klappt das Ergebnis bei Tipp auf.
-function resolveImageList(list: unknown, base: string): { uri: string }[] | undefined {
-  if (!Array.isArray(list)) return undefined;
-  const out = list
-    .map((im) => absoluteImageUri(String((im as { uri?: string } | null)?.uri || ""), base))
-    .filter((u): u is string => !!u)
-    .map((u) => ({ uri: u }));
-  return out.length ? out : undefined;
-}
-
-// Anhänge vom Server normalisieren: Bild-URLs absolut machen (Vorschau nach Reload),
-// Dokumente unverändert. Unbekannte Formen fliegen raus statt zu crashen.
-function resolveAttachments(list: unknown, base: string): { kind: string; name: string; sizeKB?: number; url?: string; mime?: string }[] | undefined {
-  if (!Array.isArray(list)) return undefined;
-  const out = list
-    .map((raw) => {
-      const a = (raw || {}) as { kind?: unknown; name?: unknown; sizeKB?: unknown; url?: unknown; mime?: unknown };
-      const kind = typeof a.kind === "string" ? a.kind : "document";
-      const name = String(a.name || "").slice(0, 120) || (kind === "image" ? "Bild" : "Datei");
-      const sizeKB = typeof a.sizeKB === "number" && a.sizeKB > 0 ? Math.round(a.sizeKB) : undefined;
-      const mime = typeof a.mime === "string" ? a.mime : undefined;
-      let url: string | undefined;
-      if (kind === "image" && typeof a.url === "string" && a.url) url = absoluteImageUri(a.url, base) || undefined;
-      return { kind, name, sizeKB, url, mime };
-    })
-    .filter((a) => a.name);
-  return out.length ? out : undefined;
-}
-
-// Leere KI-Nachricht (kein sichtbarer Text, keine Widgets, keine Bilder, kein
-// Fehler) = „weißer Balken". Implementierung liegt in ./lib (isBlankAiMessage /
-// stripDilFences) — dort ohne Expo testbar.
-function isEmptyAi(m: Msg): boolean {
-  return isBlankAiMessage(m);
-}
-
-// secureGet mit begrenztem Retry: transiente Keychain-/Storage-Fehler (z. B. Keychain
-// beim Start kurz gesperrt) sollen nicht sofort zu einem permanenten Schreib-Block führen.
-async function secureGetWithRetry(key: string): Promise<string | null> {
-  let lastErr: unknown = null;
-  for (let i = 0; i < 3; i++) {
-    try {
-      return await secureGet(key);
-    } catch (e) {
-      // Permanenter Fehler (Chiffretext/Key korrupt) → kein Retry-Nutzen, sofort werfen.
-      if (e instanceof SecureStoreError) throw e;
-      lastErr = e;
-      if (i < 2) await new Promise((r) => setTimeout(r, 500 * (i + 1)));
-    }
-  }
-  throw lastErr;
-}
-
-/** Tokens kompakt: 52800 -> "52,8k", 1234567 -> "1,23M". */
-function fmtTokens(n: number | undefined | null): string {
-  const v = Number(n) || 0;
-  if (v >= 1000000) return (v / 1000000).toFixed(2).replace(".", ",") + "M";
-  if (v >= 1000) return (v / 1000).toFixed(1).replace(".", ",") + "k";
-  return String(Math.round(v));
-}
-/** Dollar-Betrag klein/mittel: 0.014 -> "0,014 $", 22.29 -> "22,29 $". */
-function fmtUsd(n: number | undefined | null): string {
-  if (n == null || !Number.isFinite(Number(n))) return "–";
-  const v = Number(n);
-  const s = Math.abs(v) < 0.1 ? v.toFixed(3) : v.toFixed(2);
-  return s.replace(".", ",") + " $";
-}
 
 export default function App() {
   const [tab, setTab] = useState<"chats" | "plugins" | "tasks" | "reha">("chats");
@@ -2347,23 +2039,6 @@ export default function App() {
   }
 
   // --- Login-Screen (Remote-Browser) ---------------------------------------
-  // Plattformname aus dem Doctor -> Backend-Id des Login-Browsers. Muss zur
-  // Liste in login-browser.sh passen (serverseitig dieselbe Allowlist).
-  function loginBackendFor(name: string): string {
-    const n = name.toLowerCase().replace(/[^a-z]/g, "");
-    const map: Record<string, string> = {
-      instagram: "instagram",
-      paypal: "paypal",
-      reddit: "reddit",
-      kleinanzeigen: "kleinanzeigen",
-      linkedin: "linkedin",
-      xiaohongshu: "xiaohongshu",
-      rednote: "xiaohongshu",
-      steam: "steam",
-    };
-    return map[n] || "";
-  }
-
   // Steuernde Login-Aufrufe muessen das Session-Ticket mitschicken: der Server
   // prueft Ticket + gleichen Client, damit niemand Fremdes in den Login-Browser tippt.
   function loginHeaders(): Record<string, string> {
@@ -5221,29 +4896,6 @@ export default function App() {
     );
   }
 
-  function renderTask(task: Task) {
-    const statusInfo: Record<string, { label: string; color: string }> = {
-      pending: { label: "wartet", color: colors.muted },
-      running: { label: "läuft…", color: colors.accent },
-      done: { label: "fertig", color: colors.success },
-      error: { label: "fehler", color: colors.danger },
-    };
-    const s = statusInfo[task.status] || statusInfo.pending;
-    return (
-      <View key={task.id} style={styles.taskCard}>
-        <View style={styles.taskHeader}>
-          <Text style={styles.taskMessage} numberOfLines={2}>{task.message}</Text>
-          <View style={[styles.taskBadge, { backgroundColor: s.color }]}>
-            <Text style={styles.taskBadgeText}>{s.label}</Text>
-          </View>
-        </View>
-        {task.result ? (
-          <Text style={styles.taskResult} numberOfLines={4}>{task.result}</Text>
-        ) : null}
-      </View>
-    );
-  }
-
   const sortedChats = [...chats].sort((a, b) => b.updatedAt - a.updatedAt);
   const folderScoped = folderFilter ? sortedChats.filter((c) => c.folderId === folderFilter) : sortedChats;
   // Server-Verläufe (andere Geräte, WhatsApp, Terminal) hinten dran; in einem Ordner
@@ -5431,202 +5083,6 @@ export default function App() {
           },
         },
       ],
-    );
-  }
-
-  function renderMetaList(list: { id: string; name: string; description?: string; cron?: string }[], title: string) {
-    if (list.length === 0) {
-      return (
-        <View style={styles.empty}>
-          <Text style={styles.emptyTitle}>Keine {title}</Text>
-          <Text style={styles.emptyText}>Auf dem Server sind aktuell keine {title} verfügbar.</Text>
-        </View>
-      );
-    }
-    return (
-      <View style={styles.metaList}>
-        {list.map((m) => (
-          <View key={m.id} style={styles.metaCard}>
-            <Text style={styles.metaName}>{m.name}</Text>
-            {m.description ? <Text style={styles.metaDesc} numberOfLines={3}>{m.description}</Text> : null}
-            {m.cron ? <Text style={styles.metaCron}>{cronLabel(m.cron)}</Text> : null}
-          </View>
-        ))}
-      </View>
-    );
-  }
-
-  // Grün darf nur eins heißen: der Connector hat auf initialize + tools/list geantwortet.
-  function connectorStatusLabel(c: Connector): string {
-    if (c.status === "ok") {
-      const tools = typeof c.tools === "number" ? ` · ${c.tools} Tools` : "";
-      return `verbunden${tools}${c.server ? ` · ${c.server}` : ""}`;
-    }
-    if (c.status === "disabled") return "deaktiviert (mcp.json)";
-    if (c.status === "timeout") return `keine Antwort${c.detail ? `: ${c.detail}` : ""}`;
-    if (c.status === "unknown" || c.status === undefined) return "Status unbekannt";
-    return `nicht verbunden${c.detail ? `: ${c.detail}` : ""}`;
-  }
-
-  function connectorDotColor(c: Connector): string {
-    if (c.status === "ok") return colors.success;
-    if (c.status === "error") return colors.danger;
-    if (c.status === "timeout") return colors.warning;
-    return colors.muted;
-  }
-
-  function platformStatusLabel(p: ConnectedPlatform): string {
-    if (p.status === "ok") return "verbunden";
-    if (p.status === "warning") return "teilweise verbunden";
-    if (p.status === "unknown" || p.status === undefined) return "ungeprüft";
-    return "nicht verbunden";
-  }
-
-  function platformDotColor(p: ConnectedPlatform): string {
-    if (p.status === "ok") return colors.success;
-    if (p.status === "warning") return colors.warning;
-    if (p.status === "unknown" || p.status === undefined) return colors.muted;
-    return colors.danger;
-  }
-
-  function renderConnectors() {
-    return (
-      <View style={styles.connectorsWrap}>
-        <Text style={styles.pluginsHint}>Verbundene Apps & Connectoren. Grün = geprüfter Handshake (initialize + tools/list), nicht bloß ein Eintrag in der Konfiguration.</Text>
-        <Text style={styles.pluginsSectionTitle}>Verbundene Plattformen</Text>
-        {meta.platforms.length === 0 ? (
-          <Text style={styles.pluginsEmpty}>Status wird geladen …</Text>
-        ) : (
-          <View style={styles.metaList}>
-            {meta.platforms.map((p) => {
-              const backend = loginBackendFor(p.name);
-              return (
-                <View key={p.id} style={styles.metaCard}>
-                  <View style={styles.metaCardHeader}>
-                    <Text style={styles.metaName}>{p.name}</Text>
-                    <View style={[styles.metaDot, { backgroundColor: platformDotColor(p) }]} />
-                  </View>
-                  <Text style={styles.metaStatus}>{platformStatusLabel(p)}</Text>
-                  {p.detail ? <Text style={styles.metaDesc} numberOfLines={2}>{p.detail}</Text> : null}
-                  {backend ? (
-                    <Pressable
-                      onPress={() => startLogin(backend, p.name)}
-                      disabled={loginBusy}
-                      style={styles.loginBtn}
-                      accessibilityRole="button"
-                      accessibilityLabel={`${p.name}: im Remote-Browser anmelden`}
-                    >
-                      <Ionicons name="log-in-outline" size={14} color={colors.accent} />
-                      <Text style={styles.loginBtnText}>{p.status === "ok" ? "Neu anmelden" : "Anmelden"}</Text>
-                    </Pressable>
-                  ) : null}
-                </View>
-              );
-            })}
-          </View>
-        )}
-        <Text style={styles.pluginsSectionTitle}>Verfügbare Connectoren</Text>
-        {meta.connectors.length === 0 ? (
-          <Text style={styles.pluginsEmpty}>Keine MCP-Connectoren konfiguriert.</Text>
-        ) : (
-          <View style={styles.metaList}>
-            {meta.connectors.map((c) => (
-              <View key={c.id} style={styles.metaCard}>
-                <View style={styles.metaCardHeader}>
-                  <Text style={styles.metaName}>{c.name}</Text>
-                  <View style={[styles.metaDot, { backgroundColor: connectorDotColor(c) }]} />
-                </View>
-                <Text style={styles.metaStatus}>{connectorStatusLabel(c)}</Text>
-                {c.description ? <Text style={styles.metaDesc} numberOfLines={3}>{c.description}</Text> : null}
-              </View>
-            ))}
-          </View>
-        )}
-        <Text style={styles.pluginsSectionTitle}>Eigene Connectors</Text>
-        {connectorsList.length === 0 ? (
-          <Text style={styles.pluginsEmpty}>Noch keine eigenen Connectors.</Text>
-        ) : (
-          <View style={styles.metaList}>
-            {connectorsList.map((c) => (
-              <View key={c.id} style={styles.metaCard}>
-                <View style={styles.metaCardHeader}>
-                  <Text style={styles.metaName}>{c.name}</Text>
-                  <Pressable onPress={() => deleteConnector(c.id)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Connector löschen">
-                    <Ionicons name="close" size={14} color={colors.danger} />
-                  </Pressable>
-                </View>
-                {c.agent ? <Text style={styles.metaAgent}>Agent: {c.agent}</Text> : null}
-                {c.description ? <Text style={styles.metaDesc} numberOfLines={3}>{c.description}</Text> : null}
-              </View>
-            ))}
-          </View>
-        )}
-        <View style={styles.connectorForm}>
-          <Text style={styles.pluginsSectionTitle}>Neuen Connector anlegen</Text>
-          <TextInput
-            style={styles.schedMessageInput}
-            value={connectorForm.name}
-            onChangeText={(t) => setConnectorForm((f) => ({ ...f, name: t }))}
-            placeholder="Name (z. B. „Instagram-Connector“)"
-            placeholderTextColor={colors.muted}
-          />
-          <TextInput
-            style={styles.schedMessageInput}
-            value={connectorForm.agent}
-            onChangeText={(t) => setConnectorForm((f) => ({ ...f, agent: t }))}
-            placeholder="Spezialisierter Agent (z. B. „instagram“)"
-            placeholderTextColor={colors.muted}
-            autoCapitalize="none"
-            autoCorrect={false}
-          />
-          <TextInput
-            style={styles.schedMessageInput}
-            value={connectorForm.description}
-            onChangeText={(t) => setConnectorForm((f) => ({ ...f, description: t }))}
-            placeholder="Beschreibung (optional)"
-            placeholderTextColor={colors.muted}
-            multiline
-          />
-          <Pressable onPress={addConnector} disabled={!connectorForm.name.trim()} style={[styles.schedAddBtn, !connectorForm.name.trim() && styles.sendBtnDisabled]} accessibilityRole="button" accessibilityLabel="Connector anlegen">
-            <View style={styles.chipRow}>
-              <Ionicons name="add" size={15} color="#fff" />
-              <Text style={styles.schedAddText}>Connector anlegen</Text>
-            </View>
-          </Pressable>
-        </View>
-      </View>
-    );
-  }
-
-  function renderFolders() {
-    if (folders.length === 0) {
-      return (
-        <View style={styles.foldersBar}>
-          <Pressable onPress={() => openFolderModal("create")} style={styles.folderChip} accessibilityRole="button" accessibilityLabel="Neuer Ordner">
-            <Ionicons name="folder-open-outline" size={14} color={colors.accent} />
-            <Text style={styles.folderChipText}>Ordner anlegen</Text>
-          </Pressable>
-        </View>
-      );
-    }
-    const ordered = [...folders].sort((a, b) => a.order - b.order);
-    return (
-      <View style={styles.foldersBar}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.foldersBarContent}>
-          <Pressable onPress={() => setFolderFilter(null)} style={[styles.folderChip, folderFilter === null && styles.folderChipActive]} accessibilityRole="button" accessibilityLabel="Ordner-Filter aufheben">
-            <Text style={[styles.folderChipText, folderFilter === null && styles.folderChipTextActive]}>Alle</Text>
-          </Pressable>
-          {ordered.map((f) => (
-            <Pressable key={f.id} onPress={() => setFolderFilter(folderFilter === f.id ? null : f.id)} onLongPress={() => openFolderModal("edit", f.id)} style={[styles.folderChip, folderFilter === f.id && styles.folderChipActive]} accessibilityRole="button" accessibilityLabel={`Ordner ${f.name}`} accessibilityState={{ selected: folderFilter === f.id }}>
-              <Text style={[styles.folderChipText, folderFilter === f.id && styles.folderChipTextActive]}>{f.parentId ? "↳ " : ""}{f.name}</Text>
-            </Pressable>
-          ))}
-          <Pressable onPress={() => openFolderModal("create")} style={styles.folderChip} accessibilityRole="button" accessibilityLabel="Neu">
-            <Ionicons name="add" size={14} color={colors.accent} />
-            <Text style={styles.folderChipText}>Ordner</Text>
-          </Pressable>
-        </ScrollView>
-      </View>
     );
   }
 
@@ -6070,7 +5526,12 @@ export default function App() {
                   : `${orderedChats.length} Treffer${serverSuchTreffer.length ? " · inkl. Server-Verläufe" : ""}`}
               </Text>
             ) : null}
-            {renderFolders()}
+            <FolderBar
+              folders={folders}
+              folderFilter={folderFilter}
+              onSelect={(id) => setFolderFilter(id)}
+              onOpenFolderModal={(mode, folderId) => openFolderModal(mode, folderId)}
+            />
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.srcFilterScroll} contentContainerStyle={styles.srcFilterRow}>
               {([["all", "Alle"], ["app", "Gerät"], ["server", "Server"], ["whatsapp", "WhatsApp"], ["terminal", "Terminal"]] as const).map(([k, label]) => (
                 <Pressable key={k} onPress={() => { filterPickedRef.current = true; setChatFilter(k as ChatFilter); }} style={[styles.srcFilterChip, chatFilter === k && styles.srcFilterChipActive]} hitSlop={4} accessibilityRole="tab" accessibilityLabel={`${label} (${sourceCounts[k]} Chats)`} accessibilityState={{ selected: chatFilter === k }}>
@@ -6162,6 +5623,13 @@ export default function App() {
             />
     </>
   );
+  // Verbrauchszeile des „…"-Menues (S8: Text unveraendert aus dem Sheet gezogen).
+  const verbrauchsZeile = `${activeChatId && chatUsage && chatUsage.tokens > 0 ? `Dieser Chat: ${fmtTokens(chatUsage.tokens)} · ${fmtUsd(chatUsage.cost)} · ` : ""}${
+    balance && balance.ok && balance.total != null
+      ? `DeepSeek-Guthaben ${fmtUsd(balance.total)}`
+      : usageLoading ? "Verbrauch wird geladen …"
+        : balance && balance.error ? `Guthaben nicht abrufbar: ${balance.error}` : "Guthaben nicht abrufbar"
+  }`;
   return (
     <UiPrefsProvider settings={uiSettings}>
     <SafeAreaView style={styles.safe}>
@@ -6273,355 +5741,114 @@ export default function App() {
             ))}
           </View>
           {pluginsTab === "tasks" ? (
-          <>
-          <View style={styles.taskInputBar}>
-            <TextInput
-              style={styles.input}
-              value={taskInput}
-              onChangeText={setTaskInput}
-              placeholder="Langzeit-Aufgabe an KittyAI …"
-              placeholderTextColor={colors.muted}
-              multiline
-            />
-            <Pressable onPress={addTask} disabled={!taskInput.trim()} style={[styles.sendBtn, !taskInput.trim() && styles.sendBtnDisabled]} accessibilityRole="button" accessibilityLabel="Aufgabe hinzufügen">
-              <Ionicons name="arrow-up" size={20} color="#ffffff" />
-            </Pressable>
-          </View>
-
-          <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
-            <Text style={styles.taskHint}>
-              Aufgaben laufen im Hintergrund auf dem Server. Du bekommst eine Push-Nachricht, wenn eine fertig ist.
-            </Text>
-            {taskList.length === 0 ? (
-              <View style={styles.empty}>
-                <Text style={styles.emptyTitle}>Noch keine Aufgaben</Text>
-              </View>
-            ) : (
-              taskList.map(renderTask)
-            )}
-
-            <View style={styles.schedSection}>
-              <Text style={styles.schedHeader}>Routinen (wiederkehrend)</Text>
-              <TextInput
-                style={styles.schedMessageInput}
-                value={schedInput}
-                onChangeText={setSchedInput}
-                placeholder="Routine, z. B. „Fasse jeden Morgen meine Termine zusammen“"
-                placeholderTextColor={colors.muted}
-                multiline
-              />
-              <View style={styles.schedPresets}>
-                {SCHEDULE_PRESETS.map((p) => (
-                  <Pressable
-                    key={p.id}
-                    onPress={() => setSchedPreset(p.id)}
-                    style={[styles.schedChip, schedPreset === p.id && styles.schedChipActive]}
-                   accessibilityRole="button" accessibilityLabel={p.label} accessibilityState={{ selected: schedPreset === p.id }}>
-                    <Text style={[styles.schedChipText, schedPreset === p.id && styles.schedChipTextActive]}>{p.label}</Text>
-                  </Pressable>
-                ))}
-              </View>
-              {schedPreset !== "hourly" && schedPreset !== "custom" ? (
-                <View style={styles.schedRow}>
-                  <Text style={styles.schedLabel}>Uhrzeit</Text>
-                  <TextInput
-                    style={styles.schedField}
-                    value={schedTime}
-                    onChangeText={setSchedTime}
-                    placeholder="09:00"
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                  />
-                  {schedPreset === "weekly" ? (
-                    <View style={styles.schedDays}>
-                      {WEEKDAYS_DE.map((d, i) => (
-                        <Pressable
-                          key={d} accessibilityRole="button" accessibilityLabel={`Wochentag ${d}`} accessibilityState={{ selected: schedDay === i }}
-                          onPress={() => setSchedDay(i)}
-                          style={[styles.dayChip, schedDay === i && styles.dayChipActive]}
-                        >
-                          <Text style={[styles.dayChipText, schedDay === i && styles.dayChipTextActive]}>{d}</Text>
-                        </Pressable>
-                      ))}
-                    </View>
-                  ) : null}
-                  {schedPreset === "monthly" ? (
-                    <TextInput
-                      style={styles.schedField}
-                      value={schedDom}
-                      onChangeText={setSchedDom}
-                      placeholder="Tag"
-                      keyboardType="number-pad"
-                    />
-                  ) : null}
-                </View>
-              ) : null}
-              {schedPreset === "custom" ? (
-                <TextInput
-                  style={styles.schedField}
-                  value={schedCustomCron}
-                  onChangeText={setSchedCustomCron}
-                  placeholder="Cron: Minute Stunde Tag Monat Wochentag (z. B. 30 7 * * *)"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                />
-              ) : null}
-              <Pressable
-                onPress={addSchedule}
-                disabled={!schedInput.trim()}
-                style={[styles.schedAddBtn, !schedInput.trim() && styles.sendBtnDisabled]}
-               accessibilityRole="button" accessibilityLabel="Zeitplan">
-                <View style={styles.chipRow}>
-                  <Ionicons name="time-outline" size={15} color="#fff" />
-                  <Text style={styles.schedAddText}>Routine anlegen</Text>
-                </View>
-              </Pressable>
-              {scheduleList.length > 0 ? (
-                <View style={styles.schedList}>
-                  {scheduleList.map((s) => (
-                    <View key={s.id} style={styles.schedCard}>
-                      <View style={styles.schedCardText}>
-                        <Text style={styles.schedCardLabel}>{cronLabel(s.cron)}</Text>
-                        <Text style={styles.schedCardMsg} numberOfLines={2}>{s.message}</Text>
-                      </View>
-                      <Pressable onPress={() => deleteSchedule(s.id)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Zeitplan löschen">
-                        <Ionicons name="close" size={14} color={colors.danger} />
-                      </Pressable>
-                    </View>
-                  ))}
-                </View>
-              ) : null}
-            </View>
-          </ScrollView>
-          </>
+          <TasksPanel
+            taskInput={taskInput}
+            onChangeTaskInput={setTaskInput}
+            taskList={taskList}
+            onAddTask={() => { void addTask(); }}
+            schedInput={schedInput}
+            onChangeSchedInput={setSchedInput}
+            schedPreset={schedPreset}
+            onChangeSchedPreset={setSchedPreset}
+            schedTime={schedTime}
+            onChangeSchedTime={setSchedTime}
+            schedDay={schedDay}
+            onChangeSchedDay={setSchedDay}
+            schedDom={schedDom}
+            onChangeSchedDom={setSchedDom}
+            schedCustomCron={schedCustomCron}
+            onChangeSchedCustomCron={setSchedCustomCron}
+            scheduleList={scheduleList}
+            onAddSchedule={() => { void addSchedule(); }}
+            onDeleteSchedule={(id) => { void deleteSchedule(id); }}
+          />
           ) : (
           <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
-            {pluginsTab === "connectors" ? renderConnectors() : pluginsTab === "skills" ? renderMetaList(meta.skills, "Skills") : pluginsTab === "agents" ? renderMetaList(meta.agents, "Agenten") : renderMetaList(meta.workflows, "Workflows")}
+            {pluginsTab === "connectors" ? (
+              <ConnectorsPanel
+                platforms={meta.platforms}
+                mcpConnectors={meta.connectors}
+                eigeneConnectors={connectorsList}
+                form={connectorForm}
+                onChangeForm={(patch) => setConnectorForm((f) => ({ ...f, ...patch }))}
+                loginBusy={loginBusy}
+                onLogin={(backend, name) => { void startLogin(backend, name); }}
+                onDeleteConnector={(id) => { void deleteConnector(id); }}
+                onAddConnector={() => { void addConnector(); }}
+              />
+            ) : pluginsTab === "skills" ? <MetaList list={meta.skills} title="Skills" /> : pluginsTab === "agents" ? <MetaList list={meta.agents} title="Agenten" /> : <MetaList list={meta.workflows} title="Workflows" />}
           </ScrollView>
           )}
         </>
       )}
 
-      {/* Modell-Auswahl (Bottom-Sheet) */}
-      {/* S7: Aktions-Menue einer Chat-Zeile (ersetzt die bisherige Knoepfchen-Reihe). */}
-      <Modal visible={!!chatMenuId} transparent animationType="fade" onRequestClose={() => setChatMenuId(null)}>
-        <Pressable style={styles.sheetBackdrop} onPress={() => setChatMenuId(null)} accessibilityRole="button" accessibilityLabel="Chat-Menü schließen">
-          <Pressable style={styles.moreSheet} onPress={() => {}}>
-            <View style={styles.attachSheetHandle} />
-            {(() => {
-              const c = chatMenuId ? (chats.find((x) => x.id === chatMenuId) || remoteChats.find((x) => x.id === chatMenuId)) : null;
-              if (!c) return null;
-              const zu = (fn: () => void) => () => { setChatMenuId(null); fn(); };
-              return (
-                <>
-                  <Text style={styles.moreInfo} numberOfLines={1}>{c.title || "Chat"}</Text>
-                  {c.readOnly ? null : (
-                    <Pressable style={styles.moreRow} onPress={zu(() => { void setChatMark(c.id, "pinned", !c.pinned); })} accessibilityRole="button" accessibilityLabel={c.pinned ? "Anheftung lösen" : "Chat anheften"}>
-                      <Ionicons name={c.pinned ? "pin" : "pin-outline"} size={18} color={colors.text} />
-                      <Text style={styles.moreRowText}>{c.pinned ? "Anheftung lösen" : "Anheften"}</Text>
-                    </Pressable>
-                  )}
-                  {c.readOnly ? null : (
-                    <Pressable style={styles.moreRow} onPress={zu(() => { void setChatMark(c.id, "starred", !c.starred); })} accessibilityRole="button" accessibilityLabel={c.starred ? "Stern entfernen" : "Chat mit Stern markieren"}>
-                      <Ionicons name={c.starred ? "star" : "star-outline"} size={18} color={colors.text} />
-                      <Text style={styles.moreRowText}>{c.starred ? "Stern entfernen" : "Mit Stern markieren"}</Text>
-                    </Pressable>
-                  )}
-                  {c.readOnly ? null : (
-                    <Pressable style={styles.moreRow} onPress={zu(() => { void setChatMark(c.id, "archived", !c.archived); })} accessibilityRole="button" accessibilityLabel={c.archived ? "Aus dem Archiv holen" : "Chat archivieren"}>
-                      <Ionicons name={c.archived ? "arrow-undo-outline" : "archive-outline"} size={18} color={colors.text} />
-                      <Text style={styles.moreRowText}>{c.archived ? "Aus dem Archiv holen" : "Archivieren"}</Text>
-                    </Pressable>
-                  )}
-                  {c.readOnly ? null : (
-                    <Pressable style={styles.moreRow} onPress={zu(() => { setRenameChatId(c.id); setRenameInput(c.title || ""); })} accessibilityRole="button" accessibilityLabel="Bearbeiten">
-                      <Ionicons name="pencil" size={18} color={colors.text} />
-                      <Text style={styles.moreRowText}>Umbenennen</Text>
-                    </Pressable>
-                  )}
-                  {c.readOnly ? null : (
-                    <Pressable style={styles.moreRow} onPress={zu(() => setAssignChatId(c.id))} accessibilityRole="button" accessibilityLabel="In Ordner verschieben">
-                      <Ionicons name="folder-outline" size={18} color={colors.text} />
-                      <Text style={styles.moreRowText}>In Ordner verschieben</Text>
-                    </Pressable>
-                  )}
-                  <Pressable style={styles.moreRow} onPress={zu(() => (c.remote || c.readOnly ? deleteRemoteChat(c) : deleteChat(c.id)))} accessibilityRole="button" accessibilityLabel="Chat löschen">
-                    <Ionicons name="trash-outline" size={18} color={colors.danger} />
-                    <Text style={[styles.moreRowText, styles.moreRowDanger]}>Löschen</Text>
-                  </Pressable>
-                </>
-              );
-            })()}
-          </Pressable>
-        </Pressable>
-      </Modal>
+      {/* S7: Aktions-Menü einer Chat-Zeile (Anheften, Stern, Archiv, Umbenennen, Ordner, Löschen) */}
+      <ChatMenuSheet
+        chat={chatMenuId ? (chats.find((x) => x.id === chatMenuId) || remoteChats.find((x) => x.id === chatMenuId) || null) : null}
+        onClose={() => setChatMenuId(null)}
+        onMark={(chatId, mark, value) => { void setChatMark(chatId, mark, value); }}
+        onRename={(chatId, title) => { setRenameChatId(chatId); setRenameInput(title); }}
+        onAssignFolder={(chatId) => setAssignChatId(chatId)}
+        onDelete={(c) => (c.remote || c.readOnly ? deleteRemoteChat(c) : deleteChat(c.id))}
+      />
 
       <SettingsSheet visible={settingsOpen} onClose={() => setSettingsOpen(false)} serverUrl={serverUrl} authHeaders={authHeaders} chatId={activeChatId} onSettings={(st) => setUiSettings(st)} />
 
       {/* S7: "…"-Menue — buendelt die frueheren Kopfzeilen-Knoepfe wie bei ChatGPT. */}
-      <Modal visible={moreOpen} transparent animationType="fade" onRequestClose={() => setMoreOpen(false)}>
-        <Pressable style={styles.sheetBackdrop} onPress={() => setMoreOpen(false)} accessibilityRole="button" accessibilityLabel="Mehr-Optionen schließen">
-          <Pressable style={styles.moreSheet} onPress={() => {}}>
-            <View style={styles.attachSheetHandle} />
-            {activeChatId && tab === "chats" ? (
-              <Pressable style={styles.moreRow} onPress={() => { setMoreOpen(false); void handoffToNewChat(); }} accessibilityRole="button" accessibilityLabel="Neuen Chat mit Kontext aus diesem Chat starten">
-                <Ionicons name="git-branch-outline" size={18} color={colors.text} />
-                <Text style={styles.moreRowText}>Neuer Chat mit diesem Kontext</Text>
-              </Pressable>
-            ) : null}
-            {activeChatId && tab === "chats" ? (
-              <Pressable style={styles.moreRow} onPress={() => { setMoreOpen(false); deleteChat(activeChatId); }} accessibilityRole="button" accessibilityLabel="Chat löschen">
-                <Ionicons name="trash-outline" size={18} color={colors.danger} />
-                <Text style={[styles.moreRowText, styles.moreRowDanger]}>Chat löschen</Text>
-              </Pressable>
-            ) : null}
-            <Pressable style={styles.moreRow} onPress={() => { setSpeak((s) => !s); setMoreOpen(false); }} accessibilityRole="button" accessibilityLabel={speak ? "Antworten vorlesen: an" : "Antworten vorlesen: aus"}>
-              <Ionicons name={speak ? "volume-high-outline" : "volume-low-outline"} size={18} color={colors.text} />
-              <Text style={styles.moreRowText}>Antworten vorlesen: {speak ? "an" : "aus"}</Text>
-            </Pressable>
-            <Pressable style={styles.moreRow} onPress={() => { setMoreOpen(false); setSettingsOpen(true); }} accessibilityRole="button" accessibilityLabel="Einstellungen öffnen">
-              <Ionicons name="settings-outline" size={18} color={colors.text} />
-              <Text style={styles.moreRowText}>Einstellungen</Text>
-            </Pressable>
-            {/* Denkstufe (Sprint v04-rest): low/high/max aus uiSettings.thinkingEffort.
-                PATCH /api/settings { thinkingEffort }; wirkt sofort im Chip-Sheet. */}
-            {([["low", "kurz"], ["high", "normal"], ["max", "ausführlich"]] as const).map(([stufe, text]) => (
-              <Pressable
-                key={stufe}
-                style={styles.moreRow}
-                onPress={() => { setMoreOpen(false); speichereEinstellung({ thinkingEffort: stufe }); }}
-                accessibilityRole="button"
-                accessibilityLabel={`Denkstufe ${stufe} (${text})`}
-                accessibilityState={{ selected: uiSettings.thinkingEffort === stufe }}
-              >
-                <Ionicons name={uiSettings.thinkingEffort === stufe ? "radio-button-on" : "radio-button-off"} size={18} color={uiSettings.thinkingEffort === stufe ? colors.accent : colors.muted} />
-                <Text style={styles.moreRowText}>{`Denkstufe: ${stufe} (${text})`}</Text>
-              </Pressable>
-            ))}
-            <Pressable style={styles.moreRow} onPress={() => { setMoreOpen(false); void refreshUsage(activeChatId, true); }} accessibilityRole="button" accessibilityLabel="Verbrauch aktualisieren">
-              <Ionicons name="refresh-outline" size={18} color={colors.text} />
-              <Text style={styles.moreRowText}>Verbrauch aktualisieren</Text>
-            </Pressable>
-            {/* Die frueheren Kopfzeilen-Zeilen (Guthaben/Verbrauch) stehen jetzt hier. */}
-            <Text style={styles.moreInfo} numberOfLines={2}>
-              {activeChatId && chatUsage && chatUsage.tokens > 0 ? `Dieser Chat: ${fmtTokens(chatUsage.tokens)} · ${fmtUsd(chatUsage.cost)} · ` : ""}
-              {balance && balance.ok && balance.total != null
-                ? `DeepSeek-Guthaben ${fmtUsd(balance.total)}`
-                : usageLoading ? "Verbrauch wird geladen …"
-                  : balance && balance.error ? `Guthaben nicht abrufbar: ${balance.error}` : "Guthaben nicht abrufbar"}
-            </Text>
-          </Pressable>
-        </Pressable>
-      </Modal>
+      <MoreSheet
+        visible={moreOpen}
+        onClose={() => setMoreOpen(false)}
+        chatAktiv={!!activeChatId && tab === "chats"}
+        speak={speak}
+        onToggleSpeak={() => setSpeak((x) => !x)}
+        onOpenSettings={() => setSettingsOpen(true)}
+        thinkingEffort={uiSettings.thinkingEffort}
+        efforts={[["low", "kurz"], ["high", "normal"], ["max", "ausführlich"]] as const}
+        onSetThinkingEffort={(stufe) => speichereEinstellung({ thinkingEffort: stufe })}
+        onRefreshUsage={() => { void refreshUsage(activeChatId, true); }}
+        verbrauchsZeile={verbrauchsZeile}
+        onHandoff={() => { void handoffToNewChat(); }}
+        onDeleteChat={() => { if (activeChatId) deleteChat(activeChatId); }}
+      />
 
-      <Modal visible={modelMenuOpen} transparent animationType="fade" onRequestClose={() => setModelMenuOpen(false)}>
-        <Pressable style={styles.sheetBackdrop} onPress={() => setModelMenuOpen(false)} accessibilityRole="button" accessibilityLabel="Modell-Menü schließen">
-          <Pressable style={styles.attachSheet} onPress={() => {}} accessibilityElementsHidden>
-            <View style={styles.attachSheetHandle} />
-            <Text style={styles.attachSheetTitle}>Modell auswählen</Text>
-            <ScrollView style={{ maxHeight: modelSheetMaxH }} showsVerticalScrollIndicator contentContainerStyle={styles.modelMenuContent}>
-              {modelSectionsForSheet().map((sec) => (
-                <View key={sec.title || "alle"}>
-                  {sec.title ? <Text style={styles.modelGroupTitle}>{sec.title}</Text> : null}
-                  {sec.items.map((o) => (
-                    <Pressable
-                      key={o.key}
-                      disabled={!!o.deactivated}
-                      onPress={() => { setActiveModel(o.key); setModelMenuOpen(false); }}
-                      style={[styles.modelMenuItem, activeModel === o.key && styles.modelMenuItemActive]}
-                      accessibilityRole="button" accessibilityLabel={`Modell ${o.label}`} accessibilityState={{ selected: activeModel === o.key }}>
-                      <Text style={[styles.modelMenuItemText, activeModel === o.key && styles.modelMenuItemTextActive, o.deactivated && styles.modelMenuItemTextDeactivated]}>
-                        {o.label}{o.deactivated ? "  ·  INAKTIV" : ""}
-                      </Text>
-                      {activeModel === o.key ? <Ionicons name="checkmark" size={18} color={colors.accent} /> : o.deactivated ? <Ionicons name="close-circle-outline" size={16} color={colors.muted} /> : null}
-                    </Pressable>
-                  ))}
-                </View>
-              ))}
-            </ScrollView>
-          </Pressable>
-        </Pressable>
-      </Modal>
+      <ModelSheet
+        visible={modelMenuOpen}
+        onClose={() => setModelMenuOpen(false)}
+        sections={modelSectionsForSheet()}
+        activeModel={activeModel}
+        onPick={(key) => setActiveModel(key)}
+        maxHeight={modelSheetMaxH}
+      />
 
       {/* Chat umbenennen */}
-      <Modal visible={!!renameChatId} transparent animationType="fade" onRequestClose={() => setRenameChatId(null)}>
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Chat umbenennen</Text>
-            <TextInput
-              style={styles.urlInput}
-              value={renameInput}
-              onChangeText={setRenameInput}
-              placeholder="Name (max. 22 Zeichen)"
-              placeholderTextColor={colors.muted}
-              autoFocus
-              maxLength={MAX_TITLE_CHARS}
-            />
-            <View style={styles.modalButtons}>
-              <Pressable onPress={() => setRenameChatId(null)} style={styles.modalCancel} accessibilityRole="button" accessibilityLabel="Abbrechen"><Text style={styles.modalCancelText}>Abbrechen</Text></Pressable>
-              <Pressable onPress={() => { if (renameChatId) patchChat(renameChatId, (c) => ({ ...c, titleManual: true, title: deriveTitle(renameInput) || c.title })); setRenameChatId(null); }} style={styles.modalSave} accessibilityRole="button" accessibilityLabel="Speichern"><Text style={styles.modalSaveText}>Speichern</Text></Pressable>
-            </View>
-          </View>
-        </View>
-      </Modal>
+      <RenameChatModal
+        visible={!!renameChatId}
+        value={renameInput}
+        onChange={setRenameInput}
+        onClose={() => setRenameChatId(null)}
+        onSave={() => { if (renameChatId) patchChat(renameChatId, (c) => ({ ...c, titleManual: true, title: deriveTitle(renameInput) || c.title })); setRenameChatId(null); }}
+      />
 
       {/* Ordner anlegen/bearbeiten */}
-      <Modal visible={!!folderModal} transparent animationType="fade" onRequestClose={() => setFolderModal(null)}>
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>{folderModal?.mode === "create" ? (folderModal.parentId ? "Unterordner anlegen" : "Ordner anlegen") : "Ordner bearbeiten"}</Text>
-            <TextInput
-              style={styles.urlInput}
-              value={folderInput}
-              onChangeText={setFolderInput}
-              placeholder="Name (max. 40 Zeichen)"
-              placeholderTextColor={colors.muted}
-              maxLength={MAX_FOLDER_NAME_CHARS}
-            />
-            <TextInput
-              style={styles.urlInput}
-              value={folderDescInput}
-              onChangeText={setFolderDescInput}
-              placeholder="Beschreibung (für die KI-Zuordnung)"
-              placeholderTextColor={colors.muted}
-              multiline
-              maxLength={MAX_FOLDER_DESC_CHARS}
-            />
-            <View style={styles.modalButtons}>
-              {folderModal?.mode === "edit" ? (
-                <>
-                  <Pressable onPress={() => openFolderModal("create", undefined, folderModal.folderId)} style={styles.modalCancel} accessibilityRole="button" accessibilityLabel="Unterordner anlegen">
-                    <Text style={styles.folderSubBtn}>↳ Unterordner</Text>
-                  </Pressable>
-                  <Pressable onPress={() => { if (folderModal.folderId) deleteFolder(folderModal.folderId); setFolderModal(null); }} style={styles.modalCancel} accessibilityRole="button" accessibilityLabel="Löschen">
-                    <Text style={styles.modalCancelText}>Löschen</Text>
-                  </Pressable>
-                </>
-              ) : null}
-              <Pressable onPress={() => setFolderModal(null)} style={styles.modalCancel} accessibilityRole="button" accessibilityLabel="Abbrechen"><Text style={styles.modalCancelText}>Abbrechen</Text></Pressable>
-              <Pressable onPress={submitFolder} style={styles.modalSave} accessibilityRole="button" accessibilityLabel="Speichern"><Text style={styles.modalSaveText}>Speichern</Text></Pressable>
-            </View>
-          </View>
-        </View>
-      </Modal>
+      <FolderModal
+        modal={folderModal}
+        name={folderInput}
+        description={folderDescInput}
+        onChangeName={setFolderInput}
+        onChangeDescription={setFolderDescInput}
+        onClose={() => setFolderModal(null)}
+        onSave={submitFolder}
+        onCreateChild={() => { if (folderModal?.folderId) openFolderModal("create", undefined, folderModal.folderId); }}
+        onDelete={() => { if (folderModal?.folderId) deleteFolder(folderModal.folderId); setFolderModal(null); }}
+      />
 
       {/* Chat einem Ordner zuordnen */}
-      <Modal visible={!!assignChatId} transparent animationType="fade" onRequestClose={() => setAssignChatId(null)}>
-        <Pressable style={styles.sheetBackdrop} onPress={() => setAssignChatId(null)} accessibilityRole="button" accessibilityLabel="Ordner-Menü schließen">
-          <Pressable style={styles.attachSheet} onPress={() => {}} accessibilityElementsHidden>
-            <View style={styles.attachSheetHandle} />
-            <Text style={styles.attachSheetTitle}>In Ordner verschieben</Text>
-            <Pressable onPress={() => { if (assignChatId) assignChatToFolder(assignChatId, null); }} style={styles.modelMenuItem} accessibilityRole="button" accessibilityLabel="Aus Ordner entfernen">
-              <Text style={styles.modelMenuItemText}>Kein Ordner</Text>
-            </Pressable>
-            {folders.map((f) => (
-              <Pressable key={f.id} onPress={() => { if (assignChatId) assignChatToFolder(assignChatId, f.id); }} style={styles.modelMenuItem} accessibilityRole="button" accessibilityLabel={`In Ordner ${f.name} verschieben`}>
-                <Text style={styles.modelMenuItemText}>{f.name}</Text>
-              </Pressable>
-            ))}
-          </Pressable>
-        </Pressable>
-      </Modal>
+      <AssignFolderSheet
+        chatId={assignChatId}
+        folders={folders}
+        onClose={() => setAssignChatId(null)}
+        onAssign={(chatId, folderId) => assignChatToFolder(chatId, folderId)}
+      />
       {/* Login-Screen: Remote-Browser (noVNC) fuer Connectoren */}
       <LoginScreen
         visible={!!loginSessionState}
@@ -6633,53 +5860,18 @@ export default function App() {
         onCancel={cancelLogin}
       />
       {/* Geräte-Kopplung — erscheint ohne gültiges Geräte-Token */}
-      <Modal visible={pairGate} transparent animationType="fade" onRequestClose={() => { /* erst nach Kopplung */ }}>
-        <View style={styles.pairBackdrop}>
-          <View style={styles.pairCard}>
-            <Text style={styles.pairTitle}>Mit Server koppeln</Text>
-            <Text style={styles.pairHint}>
-              Auf dem Server einen Code erzeugen und hier eingeben. Danach merkt sich dieses Gerät sein eigenes Token.
-            </Text>
-            {Platform.OS === "ios" ? (
-              <View style={styles.appleWrap}>
-                <AppleAuthentication.AppleAuthenticationButton
-                  buttonType={AppleAuthentication.AppleAuthenticationButtonType.SIGN_IN}
-                  buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.WHITE_OUTLINE}
-                  cornerRadius={12}
-                  style={styles.appleButton}
-                  onPress={submitAppleLogin}
-                />
-                <Text style={styles.pairSwitchHint}>Oder Code vom Server eingeben:</Text>
-              </View>
-            ) : null}
-            <TextInput
-              style={styles.pairInput}
-              value={pairName}
-              onChangeText={setPairName}
-              placeholder="Name des Geräts"
-              placeholderTextColor="#7c8698"
-              maxLength={40}
-            />
-            <TextInput
-              style={styles.pairCodeInput}
-              value={pairCode}
-              onChangeText={(t) => setPairCode(t.replace(/\D/g, "").slice(0, 6))}
-              placeholder="000000"
-              placeholderTextColor="#7c8698"
-              keyboardType="number-pad"
-              maxLength={6}
-              autoFocus
-            />
-            {pairErr ? <Text style={styles.pairError}>{pairErr}</Text> : null}
-            <Pressable style={styles.pairButton} onPress={submitPairCode} disabled={pairBusy} accessibilityRole="button" accessibilityLabel="Koppeln">
-              <Text style={styles.pairButtonText}>{pairBusy ? "Koppeln …" : "Koppeln"}</Text>
-            </Pressable>
-            <Pressable onPress={() => setPairGate(false)} style={styles.pairSkip} accessibilityRole="button" accessibilityLabel="Später koppeln">
-              <Text style={styles.pairSkipText}>Später</Text>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
+      <PairGateModal
+        visible={pairGate}
+        name={pairName}
+        code={pairCode}
+        error={pairErr}
+        busy={pairBusy}
+        onChangeName={setPairName}
+        onChangeCode={setPairCode}
+        onSubmit={submitPairCode}
+        onApple={submitAppleLogin}
+        onSkip={() => setPairGate(false)}
+      />
     </SafeAreaView>
     </UiPrefsProvider>
   );
