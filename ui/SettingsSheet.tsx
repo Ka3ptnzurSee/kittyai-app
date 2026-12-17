@@ -66,6 +66,7 @@ export function SettingsSheet({
   authHeaders,
   chatId,
   onSettings,
+  onOpenPlugins,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -74,6 +75,8 @@ export function SettingsSheet({
   chatId?: string | null;
   /** Meldet den neuen Stand an die App (Anzeige-Regler wirken sofort). */
   onSettings?: (settings: KittySettings) => void;
+  /** Oeffnet das Blatt "Plugins & Connectoren" (frueher ein eigener Tab). */
+  onOpenPlugins?: () => void;
 }) {
   const [settings, setSettings] = useState<KittySettings | null>(null);
   const [error, setError] = useState("");
@@ -204,6 +207,21 @@ export function SettingsSheet({
           {error ? <Text style={styles.pairError}>{error}</Text> : null}
           {busy ? <Text style={styles.settingHint}>Speichert …</Text> : null}
           <ScrollView showsVerticalScrollIndicator style={{ maxHeight: 420 }}>
+            {onOpenPlugins ? (
+              <Pressable
+                style={styles.moreRow}
+                onPress={() => { onClose(); onOpenPlugins(); }}
+                accessibilityRole="button"
+                accessibilityLabel="Plugins und Connectoren öffnen"
+              >
+                <Ionicons name="grid-outline" size={18} color={colors.muted} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.moreRowText}>Plugins &amp; Connectoren</Text>
+                  <Text style={styles.settingHint}>Plattform-Status, MCP-Connectoren, Skills, Agenten, Aufgaben</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={16} color={colors.muted} />
+              </Pressable>
+            ) : null}
             {settings ? (
               <>
                 <View style={styles.settingRow}>

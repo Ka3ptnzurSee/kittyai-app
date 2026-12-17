@@ -28,6 +28,10 @@ export type ShellModalsProps = {
   speak: boolean;
   onToggleSpeak: () => void;
   onOpenSettings: () => void;
+  autoMode: boolean;
+  onToggleAutoMode: () => void;
+  /** Einstellungen -> "Plugins & Connectoren" (eigenes Blatt, frueher ein Tab). */
+  onOpenPlugins?: () => void;
   thinkingEffort: Denkstufe;
   efforts: readonly (readonly [Denkstufe, string])[];
   onSetThinkingEffort: (stufe: Denkstufe) => void;
@@ -60,6 +64,9 @@ export function ShellModals({
   speak,
   onToggleSpeak,
   onOpenSettings,
+  autoMode,
+  onToggleAutoMode,
+  onOpenPlugins,
   thinkingEffort,
   efforts,
   onSetThinkingEffort,
@@ -83,6 +90,7 @@ export function ShellModals({
         authHeaders={authHeaders}
         chatId={activeChatId}
         onSettings={onSettings}
+        onOpenPlugins={onOpenPlugins}
       />
 
       {/* S7: "…"-Menue — buendelt die frueheren Kopfzeilen-Knoepfe wie bei ChatGPT. */}
@@ -93,6 +101,8 @@ export function ShellModals({
         speak={speak}
         onToggleSpeak={onToggleSpeak}
         onOpenSettings={onOpenSettings}
+        autoMode={autoMode}
+        onToggleAutoMode={onToggleAutoMode}
         thinkingEffort={thinkingEffort}
         efforts={efforts}
         onSetThinkingEffort={onSetThinkingEffort}
