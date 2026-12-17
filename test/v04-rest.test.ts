@@ -26,12 +26,18 @@ const sheetSrc = readFileSync(new URL("../ui/SettingsSheet.tsx", import.meta.url
 const prefSrc = readFileSync(new URL("../ui/UiPrefs.tsx", import.meta.url), "utf8");
 const resumeSrc = readFileSync(new URL("../resume.ts", import.meta.url), "utf8");
 const compSrc = readFileSync(new URL("../components.tsx", import.meta.url), "utf8");
+// Sprint S8 Runde 2: Chatliste, Composer und Chatzeile sind eigene Komponenten
+// (ui/ChatList.tsx, ui/Composer.tsx, ui/ChatRow.tsx) — dieselben Aussagen,
+// nur an der neuen Stelle gelesen.
+const listSrc = readFileSync(new URL("../ui/ChatList.tsx", import.meta.url), "utf8");
+const composerSrc = readFileSync(new URL("../ui/Composer.tsx", import.meta.url), "utf8");
+const rowSrc = readFileSync(new URL("../ui/ChatRow.tsx", import.meta.url), "utf8");
 
 // ───────────────────────── A) Suchfeld in der Chatliste ─────────────────────────
 
 test("A: Suchfeld mit Lupe, Debounce und Server-Suche ab 2 Zeichen", () => {
   // 300-ms-Debounce im Feld (SearchField-Timer) + Server-Anfrage mit dem Vertrag.
-  assert.match(appSrc, /debounceMs=\{300\}\s*\n\s*onDebouncedChange=\{setSuchBegriffServer\}/);
+  assert.match(listSrc, /debounceMs=\{300\}\s*\n\s*onDebouncedChange=\{onDebouncedSearch\}/);
   assert.match(appSrc, /\/api\/chats\?q=\$\{encodeURIComponent\(q\.slice\(0, 200\)\)\}&limit=50&archived=1/);
   assert.match(appSrc, /if \(q\.length < 2\) \{/);
   // Lupe + Leeren-Knopf + a11y kommen aus SearchField (components.tsx).
@@ -84,11 +90,11 @@ test("C: Projekt-Auswahl patcht /api/chats/:id/project und setzt die Zuordnung l
   assert.match(appSrc, /JSON\.stringify\(\{ projectId, \.\.\.\(key \? \{ key \} : \{\}\) \}\)/);
   assert.match(appSrc, /setChatProjects\(\(prev\) => \{/);
   // „Kein Projekt“ + Projekte aus dem bereits geladenen /api/projects.
-  assert.match(appSrc, /accessibilityLabel="Kein Projekt"/);
-  assert.match(appSrc, /projectsList\.map\(\(p\) => \{/);
+  assert.match(composerSrc, /accessibilityLabel="Kein Projekt"/);
+  assert.match(composerSrc, /projectsList\.map\(\(p\) => \{/);
   // Aktiver Projekt-Chip ueber dem Eingabefeld, oeffnet dasselbe Sheet.
-  assert.match(appSrc, /styles\.composerProjectChip/);
-  assert.match(appSrc, /accessibilityLabel=\{`Projekt: \$\{projectsList\.find/);
+  assert.match(composerSrc, /styles\.composerProjectChip/);
+  assert.match(composerSrc, /accessibilityLabel=\{`Projekt: \$\{projectsList\.find/);
 });
 
 // ───────────────────────── D) Denkstufe, Dauer, Quellen, Tabellen ─────────────────────────
@@ -136,7 +142,7 @@ test("E: fontSize skaliert Markdown, Blase und Eingabefeld", () => {
   assert.match(mdSrc, /\}, \[text, schrift\]\);/);
   assert.match(mdSrc, /style=\{skaliert\(styles\.paragraph, 15, 22\)\}/);
   assert.match(bubbleSrc, /const \{ settings: uiPrefs, fontScale \} = useUiPrefs\(\);/);
-  assert.match(appSrc, /Math\.round\(16 \* fontScale\)/);
+  assert.match(composerSrc, /Math\.round\(16 \* fontScale\)/);
 });
 
 test("E: haptics schaltet haptic() zentral ab", () => {
@@ -148,8 +154,9 @@ test("E: haptics schaltet haptic() zentral ab", () => {
 });
 
 test("E: sendOnEnter steuert submitBehavior/returnKeyType", () => {
-  assert.match(appSrc, /submitBehavior=\{uiSettings\.sendOnEnter \? "submit" : "newline"\}/);
-  assert.match(appSrc, /returnKeyType=\{uiSettings\.sendOnEnter \? "send" : "default"\}/);
+  // Prop heisst im Composer `sendOnEnter` (Wert weiterhin uiSettings.sendOnEnter).
+  assert.match(composerSrc, /submitBehavior=\{sendOnEnter \? "submit" : "newline"\}/);
+  assert.match(composerSrc, /returnKeyType=\{sendOnEnter \? "send" : "default"\}/);
 });
 
 test("E: ttsSpeed geht als rate an Speech.speak", () => {
@@ -159,7 +166,7 @@ test("E: ttsSpeed geht als rate an Speech.speak", () => {
 });
 
 test("E: showTimestamps steuert die Metazeile der Chatliste", () => {
-  assert.match(appSrc, /uiSettings\.showTimestamps && item\.updatedAt > 0/);
+  assert.match(rowSrc, /uiSettings\.showTimestamps && item\.updatedAt > 0/);
   assert.match(sheetSrc, /key: "showTimestamps"/);
 });
 

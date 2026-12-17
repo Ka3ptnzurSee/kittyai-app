@@ -1,25 +1,18 @@
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Alert,
   Animated,
   AppState,
   FlatList,
   InteractionManager,
-  Image,
   Keyboard,
-  KeyboardAvoidingView,
   Linking,
-  Modal,
-  PanResponder,
   Platform,
   SafeAreaView,
   ScrollView,
   Share,
-  StyleSheet,
   Text,
-  TextInput,
   View,
   useWindowDimensions,
 } from "react-native";
@@ -53,7 +46,7 @@ import { Utf8Decoder, SseParser, argSummary, breakLongLines, relativeTime, uid, 
 import { Dil, DilBereich, DilRichText } from "./Dil";
 import { SichererBlock } from "./SichererBlock";
 import { aiFontFamily, colors, monoFontFamily, oaicolors, uiFontFamily } from "./theme";
-import { haptic, Pressable, PullToRefresh, RotatingShimmerText, SearchField, ShimmerText, TabsHeader, setHapticsEnabled } from "./components";
+import { haptic, Pressable, TabsHeader, setHapticsEnabled } from "./components";
 import { buildIndex, matchingChatIds } from "./searchIndex";
 import { RehaTab } from "./RehaTab";
 import { ActivityList, AttachThumb, MessageBubble, MessageImage, PermissionCard, StreamingCursor, ToolCard } from "./ui/MessageBubble";
@@ -66,13 +59,19 @@ import { installGlobalErrorHandlers } from "./crashHandler";
 import type { Activity, Msg, ChatSource, Chat, Folder, Connector, ConnectedPlatform, SkillMeta, AgentMeta, WorkflowMeta, TurnState, Task, Schedule } from "./lib/appTypes";
 import { TOKEN_KEY, CHATS_KEY, FOLDERS_KEY, CWD_KEY, STREAM_STATE_KEY, ENDLOS_POLL_MAX, TURN_TOOL_LINES_KEY, CHAT_FILTER_KEY, CHATS_ENC_KEY, REMOTE_CHATS_KEY, FOLDERS_ENC_KEY, STREAM_TIMEOUT_MS, STREAM_STALL_MS, RESUME_POLL_MS, MAX_REPLY_CHARS, MAX_BUFFER_CHARS, MAX_THINKING_CHARS, MAX_FOLDER_NAME_CHARS, MAX_FOLDER_DESC_CHARS, StreamInterrupted, BackgroundDetached, StaleFailureDetached, CHAT_MODEL_OPTIONS, PLUGIN_TABS } from "./lib/appConst";
 import { detectBase, resolveImageList, resolveAttachments, isEmptyAi, secureGetWithRetry, fmtTokens, fmtUsd } from "./lib/appHelpers";
-import { ElapsedLabel, CompactionBar, ThinkingBlock } from "./ui/InfoBlocks";
 import { ChatMenuSheet, MoreSheet, ModelSheet } from "./ui/ChatSheets";
 import { RenameChatModal, FolderModal, AssignFolderSheet } from "./ui/FolderSheets";
 import { PairGateModal } from "./ui/PairGate";
 import { ConnectorsPanel, MetaList } from "./ui/PluginsPanel";
 import { TasksPanel } from "./ui/TasksPanel";
-import { FolderBar } from "./ui/FolderBar";
+// Sprint S8 Runde 2: Kopfzeile, Chatliste, Nachrichtenliste, Baender und Composer
+// liegen als eigene Komponenten in ui/ (unveraendert uebernommen, nur verschoben).
+import { AppHeader } from "./ui/AppHeader";
+import { ChatList } from "./ui/ChatList";
+import { ChatMessageList } from "./ui/ChatMessageList";
+import { Composer } from "./ui/Composer";
+import { ThinkingHeader } from "./ui/ThinkingHeader";
+import { FolderSuggestionBanner, ReadOnlyBanner } from "./ui/ChatBanners";
 
 // Fehlerklassifikation & Titelableitung leben jetzt in ./lib (testbar).
 
@@ -4843,59 +4842,6 @@ export default function App() {
     );
   }
 
-  function renderChatItem({ item }: { item: Chat }) {
-    // Defensiv: ein Chat ohne `messages` (z. B. halb geschriebener Speicherstand oder
-    // ein Server-Chat, den eine ältere Version angelegt hat) darf die ganze Liste
-    // nicht abschießen — genau das war der Verdacht für „alle Chats stürzen ab“.
-    const msgs = Array.isArray(item.messages) ? item.messages : [];
-    const last = msgs[msgs.length - 1];
-    const preview = last
-      ? String(last.text || "").replace(/\n/g, " ").slice(0, 80)
-      : item.preview
-        ? item.preview.replace(/\n/g, " ").slice(0, 80)
-        : item.remote
-          ? "Verlauf vom Server"
-          : "Neue Unterhaltung";
-    const isActive = item.id === activeChatId;
-    const isBusy = busyChatIds.has(item.id);
-    // S7: Zeile wie in ChatGPTs Sidebar — nur Titel und eine gedämpfte Zeile,
-    // Herkunft als kurzes Kürzel, Aktionen erst über das "…"-Menue (kein Knopf-Feld).
-    const srcText = item.source === "whatsapp" ? "WhatsApp" : item.source === "terminal" ? "Terminal" : item.remote ? "Server" : "";
-    return (
-      <Pressable
-        onPress={() => openChat(item.id)}
-        onLongPress={() => setChatMenuId(item.id)}
-        accessibilityLabel={`${item.title || "Chat"}${srcText ? `, ${srcText}` : ""}`}
-        accessibilityHint={item.readOnly ? "Nur lesbar" : "Öffnet den Verlauf; lange drücken für Anheften, Stern, Archiv, Umbenennen und Löschen"}
-        selected={isActive}
-        style={[styles.chatRow, isActive && styles.chatRowActive]}
-      >
-        <View style={styles.chatRowMain}>
-          <Text style={[styles.chatRowTitle, isBusy && { color: colors.accent }]} numberOfLines={2} ellipsizeMode="tail">
-            {item.title || "Chat"}
-          </Text>
-          {/* Metazeile: Quelle + relative Zeit (auch ohne langen Titel unterscheidbar).
-              Zeit nur, wenn die Einstellung showTimestamps sie erlaubt. */}
-          <Text style={styles.chatRowMeta} numberOfLines={1} ellipsizeMode="tail">
-            {`${srcText || "App"}${uiSettings.showTimestamps && item.updatedAt > 0 ? ` · ${relativeTime(item.updatedAt)}` : ""}`}
-          </Text>
-          <Text style={styles.chatRowPreview} numberOfLines={1} ellipsizeMode="tail">
-            {preview}
-          </Text>
-        </View>
-        <Pressable
-          onPress={() => setChatMenuId(item.id)}
-          hitSlop={10}
-          style={styles.chatRowMore}
-          accessibilityRole="button"
-          accessibilityLabel={`Optionen für ${item.title || "Chat"}`}
-        >
-          <Ionicons name="ellipsis-vertical" size={15} color={colors.muted} />
-        </Pressable>
-      </Pressable>
-    );
-  }
-
   const sortedChats = [...chats].sort((a, b) => b.updatedAt - a.updatedAt);
   const folderScoped = folderFilter ? sortedChats.filter((c) => c.folderId === folderFilter) : sortedChats;
   // Server-Verläufe (andere Geräte, WhatsApp, Terminal) hinten dran; in einem Ordner
@@ -5093,535 +5039,126 @@ export default function App() {
   const splitBreite = splitListenBreite(win.width);
   const chatAnsicht = (chat: Chat) => (
     <>
-            {/* Kein maintainVisibleContentPosition mehr: es hielt den Offset beim Nachrendern
-                fest und arbeitete damit gegen das „ans Ende springen" (Befund 26.11.2026). */}
-            <FlatList ref={listRef}
-              onLayout={(e) => {
-                const vp = e.nativeEvent.layout.height;
-                viewportRef.current = vp;
-                pilot.setViewport(chat.id, vp);
-              }}
-              data={listData}
-              inverted
-              // Web: refreshControl NICHT setzen — react-native-web rendert den RefreshControl
-              // als Inhalt des ScrollView und die FlatList bleibt dann leer (gemessen 11.12.2026:
-              // ohne Prop h=1144 mit Nachrichten, mit Prop h=0 ohne Kinder). Nativ unverändert.
-              refreshControl={
-                Platform.OS === "web" ? undefined : (
-                  <PullToRefresh refreshing={refreshingChat} onRefresh={() => { void refreshActiveChat(); }} />
-                )
-              }
-              keyboardShouldPersistTaps="handled"
-              keyboardDismissMode="interactive"
+      <ChatMessageList
+        chatId={chat.id}
+        listRef={listRef}
+        data={listData}
+        renderItem={(p) => (
+          <SichererBlock bereich="nachricht" kompakt resetKey={p.item.id}>
+            {renderMessage(p)}
+          </SichererBlock>
+        )}
+        hiddenMessages={hiddenMessages}
+        chatWindow={chatWindow}
+        onLoadOlder={() => setChatWindow((w) => nextManualWindow(w, chat.messages.length))}
+        onAutoLoadOlder={() => setChatWindow((w) => nextAutoWindow(w))}
+        refreshingChat={refreshingChat}
+        onRefresh={() => { void refreshActiveChat(); }}
+        pilot={pilot}
+        maxScrollRef={maxScrollRef}
+        viewportRef={viewportRef}
+        autoOlderRef={autoOlderRef}
+        paintStartRef={paintStartRef}
+        paintReportedRef={paintReportedRef}
+        onPaintReported={(ms) => reportChatPaint(ms, visibleMessages.length, hiddenMessages)}
+        headerComponent={
+          <ThinkingHeader
+            busy={isThisChatBusy}
+            thinking={thisThinking}
+            showThinking={uiSettings.showThinking}
+            status={thisStatus}
+            listening={listening}
+            startedAt={thisTurnStartedAt}
+            waitMs={thisTurnWaitMs}
+            queued={thisTurnQueued}
+          />
+        }
+        onSuggestion={(s) => send(s)}
+      />
 
-              keyExtractor={(m) => m.id}
-              ListFooterComponent={
-                hiddenMessages > 0 ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`${hiddenMessages} ältere Nachrichten laden`}
-                    onPress={() => {
-                      // Wie der Auto-Pfad: Höhe+Offset merken, sonst springt der gelesene
-                      // Text um die Höhe der einsetzenden 60 Bubbles (Review Runde 3).
-                      pilot.beginPrepend(chat.id);
-                      setChatWindow((w) => nextManualWindow(w, chat.messages.length));
-                    }}
-                    style={styles.loadOlder}
-                  >
-                    <Text style={styles.loadOlderText}>
-                      {hiddenMessages} ältere Nachrichten laden
-                    </Text>
-                  </Pressable>
-                ) : null
-              }
-              renderItem={(p) => (
-                <SichererBlock bereich="nachricht" kompakt resetKey={p.item.id}>
-                  {renderMessage(p)}
-                </SichererBlock>
-              )}
-              // Speicherspitzen beim Öffnen langer Verläufe begrenzen (Befund 23.11.2026:
-              // Build 132 beendete sich beim Öffnen eines Verlaufs mit 114 Nachrichten,
-              // 31 DIL-Blöcken und einer KaTeX-WebView ohne JS-Fehler — also nativ.
-              // RN-Defaults rendern 10 + 10 pro Batch; hier bewusst kleiner, damit die
-              // Charts/Formulare nicht alle gleichzeitig im Speicher landen.
-              // Invertiert: die ersten 24 Eintraege sind die NEUESTEN — sie stehen sofort
-              // unten, ohne dass gescrollt werden muss. Aeltere ruecken oben nach (unsichtbar).
-              // Der Batch bleibt klein: Build 132 starb an zu vielen gleichzeitig
-              // gerenderten DIL-WebViews, das ist nicht widerlegt.
-              initialNumToRender={24}
-              maxToRenderPerBatch={10}
-              updateCellsBatchingPeriod={60}
-              windowSize={11}
-              style={styles.list}
-              contentContainerStyle={styles.listContentInverted}
-              // Cleaner Look (wie ChatGPT/Claude): der Balken blitzte bei jedem Öffnen auf,
-              // weil der Initial-Sprung ihn einblendet — in der Unterhaltung stört er nur.
-              showsVerticalScrollIndicator={false}
-              onScroll={(e) => {
-                const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
-                // inverted: contentOffset.y = 0 ist das Ende. Der Pilot denkt in normalen
-                // Listen-Koordinaten (0 = oben) — deshalb spiegeln, sonst meldet jede
-                // Messung „unten" als „oben" und der Auto-Nachlade-Pfad feuert falsch.
-                const max = Math.max(0, contentSize.height - layoutMeasurement.height);
-                maxScrollRef.current = max;
-                const logical = mirrorOffset(max, contentOffset.y);
-                // Messwerte während eines Sprungs/Stick-Modus verwirft der Pilot selbst.
-                pilot.onScroll(chat.id, {
-                  offsetY: logical,
-                  height: contentSize.height,
-                  viewport: layoutMeasurement.height,
-                });
-                // Oben angekommen und NICHT im Stick-Modus? Dann den nächsten Verlaufsblock
-                // nachladen, statt auf den Knopf zu warten. Der Stick-Guard ist Pflicht:
-                // direkt nach pilot.open() steht die Liste bei offsetY≈0 (erster Sprung kommt
-                // erst bei 0/120/500 ms) — ohne Guard lud das Öffnen selbst 1–2 Stufen nach,
-                // genau die Speicherspitze aus Build 132 (Review HIGH, 27.11.).
-                const nowMs = Date.now();
-                if (
-                  !pilot.isSticking(chat.id) &&
-                  pilot.hasUserScrolled(chat.id) &&
-                  shouldAutoLoadOlder({
-                    offsetY: logical,
-                    hidden: hiddenMessages,
-                    now: nowMs,
-                    last: autoOlderRef.current,
-                    window: chatWindow,
-                  })
-                ) {
-                  autoOlderRef.current = nowMs;
-                  // beginPrepend merkt Höhe+Offset, damit der gelesene Text beim Einsetzen
-                  // nicht springt (ScrollPilot.onContentSizeChange korrigiert).
-                  pilot.beginPrepend(chat.id);
-                  // Deckel: automatisch höchstens bis CHAT_WINDOW_MAX laden, nie zurück
-                  // unter ein bereits größeres Fenster (Review HIGH, Runde 2). Alles
-                  // darüber nur per Knopf — sonst zieht ein einziger Wisch den ganzen
-                  // Verlauf in die FlatList (OOM-Risiko, Build-132-Klasse).
-                  setChatWindow((w) => nextAutoWindow(w));
-                }
-              }}
-              onScrollBeginDrag={() => {
-                // Echte Geste = der Nutzer übernimmt: Stick-Modus aus und alle geplanten
-                // Sprünge abbrechen (sonst reißt ein offener Timer zurück).
-                pilot.drag(chat.id);
-              }}
-              onScrollEndDrag={() => {
-                // Ohne Bewegung war es nur ein Antippen: der gemerkte Startwert darf danach
-                // keine Layout-Änderung mehr als „gescrollt“ auslegen.
-                pilot.endDrag(chat.id);
-              }}
-              onContentSizeChange={(_w, h) => {
-                // Höhe geändert (Batch nachgerendert, Server-Verlauf, Bild/DIL-Layout):
-                // der Pilot entscheidet kleben / 40-ms-Sprung / Prepend-Offset / nichts.
-                // maxScrollRef mitfuehren: sonst rechnet die Offset-Uebersetzung der
-                // invertierten Liste (mirrorOffset) mit einem veralteten Maximum, sobald
-                // die Hoehe waechst (Nachladen, Bilder, DIL) — der Sprung landete daneben.
-                maxScrollRef.current = Math.max(0, h - viewportRef.current);
-                pilot.onContentSizeChange(chat.id, h);
-                // Erstes Layout nach dem Öffnen = fertig gezeichnet: echte Millisekunden
-                // melden (das alte scroll_settle-ms war ein fester 1,5-s-Timer und damit
-                // als Latenz unbrauchbar).
-                if (paintStartRef.current > 0 && !paintReportedRef.current.has(chat.id)) {
-                  paintReportedRef.current.add(chat.id);
-                  if (paintReportedRef.current.size > 500) paintReportedRef.current.clear();
-                  const ms = Date.now() - paintStartRef.current;
-                  paintStartRef.current = 0;
-                  reportChatPaint(ms, visibleMessages.length, hiddenMessages);
-                }
-              }}
-              scrollEventThrottle={32}
-              ListEmptyComponent={
-                <View style={styles.empty}>
-                  <Text style={styles.emptyTitle}>Hallo</Text>
-                  <Text style={styles.emptyText}>Wie kann ich dir heute helfen?</Text>
-                  <View style={styles.suggestionRow}>
-                    {["Fasse den Tag zusammen", "Recherchiere etwas für mich", "Schreibe mir eine Nachricht", "Erkläre mir ein Thema"].map((s) => (
-                      <Pressable key={s} accessibilityRole="button" accessibilityLabel={`Vorschlag: ${s}`} onPress={() => send(s)} style={styles.suggestionChip}>
-                        <Text style={styles.suggestionChipText}>{s}</Text>
-                      </Pressable>
-                    ))}
-                  </View>
-                </View>
-              }
-              // inverted: der Header steht visuell UNTEN — genau richtig fuer den
-              // Denk-/Statusblock unter der letzten Nachricht.
-              ListHeaderComponent={
-                isThisChatBusy ? (
-                  thisThinking && uiSettings.showThinking ? (
-                    <ThinkingBlock text={thisThinking} />
-                  ) : (
-                    <View style={styles.thinking}>
-                      <ActivityIndicator color={colors.accent} size="small" />
-                      {thisStatus.startsWith("kompaktiere Kontext") ? (
-                        <CompactionBar />
-                      ) : thisStatus === "pi denkt …" ? (
-                        // Standard-Denkphase (lange Prefill-/Reasoning-Stille bei den
-                        // Goeran-Modellen): tickende Sekunden statt statischem Text, damit
-                        // klar ist, dass die App lebt und NICHT die Verbindung abgebrochen ist.
-                        <ElapsedLabel style={styles.thinkingText} startedAt={thisTurnStartedAt} waitMs={thisTurnWaitMs} queued={thisTurnQueued} />
-                      ) : thisStatus ? (
-                        <RotatingShimmerText messages={[thisStatus]} intervalMs={2000} style={styles.thinkingText} />
-                      ) : listening ? (
-                        <ShimmerText style={styles.thinkingText} durationMs={1400}>höre zu …</ShimmerText>
-                      ) : (
-                        <ElapsedLabel style={styles.thinkingText} startedAt={thisTurnStartedAt} waitMs={thisTurnWaitMs} queued={thisTurnQueued} />
-                      )}
-                    </View>
-                  )
-                ) : null
-              }
-            />
+      <FolderSuggestionBanner
+        suggestion={folderSuggestion}
+        activeChatId={activeChatId}
+        onAccept={(chatId, folderId) => assignChatToFolder(chatId, folderId)}
+        onDismiss={() => setFolderSuggestion(null)}
+      />
 
-            {folderSuggestion && folderSuggestion.chatId === activeChatId ? (
-              <View style={styles.folderSuggestion}>
-                <Ionicons name="folder-open-outline" size={16} color={colors.accent} />
-                <Text style={styles.folderSuggestionText} numberOfLines={1}>In Ordner „{folderSuggestion.name}“ verschieben?</Text>
-                <Pressable onPress={() => assignChatToFolder(folderSuggestion.chatId, folderSuggestion.folderId)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Vorschlag annehmen">
-                  <Text style={styles.folderSuggestionYes}>Ja</Text>
-                </Pressable>
-                <Pressable onPress={() => setFolderSuggestion(null)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Schließen">
-                  <Ionicons name="close" size={16} color={colors.muted} />
-                </Pressable>
-              </View>
-            ) : null}
+      <ReadOnlyBanner chat={chat} onFork={(c) => forkReadOnlyChat(c)} />
 
-            {chat.readOnly ? (
-              <View style={styles.readOnlyBar}>
-                <Ionicons name="lock-closed-outline" size={14} color={colors.muted} />
-                <Text style={styles.readOnlyText} numberOfLines={2}>
-                  {chat.source === "terminal"
-                    ? "Terminal-Verlauf — hier nur lesbar. Weiterschreiben im Terminal (pi --resume)."
-                    : "WhatsApp-Verlauf — Antworten laufen über WhatsApp."}
-                </Text>
-                <Pressable onPress={() => forkReadOnlyChat(chat)} hitSlop={8} style={styles.readOnlyBtn} accessibilityRole="button" accessibilityLabel="Als eigenen Chat fortsetzen">
-                  <Text style={styles.readOnlyBtnText}>Übernehmen</Text>
-                </Pressable>
-              </View>
-            ) : null}
-
-            <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined}>
-              {replyingTo ? (
-                <View style={styles.replyBar}>
-                  <View style={styles.replyBarQuote}>
-                    <Text style={styles.replyBarLabel}>Antwort auf:</Text>
-                    <Text style={styles.replyBarText} numberOfLines={1}>
-                      {replyingTo.text.replace(/\n+/g, " ").trim().slice(0, 120)}
-                    </Text>
-                  </View>
-                  <Pressable onPress={() => setReplyingTo(null)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Antwort abbrechen">
-                    <Ionicons name="close" size={16} color={colors.danger} />
-                  </Pressable>
-                </View>
-              ) : null}
-              {(pendingImages.length > 0 || pendingFiles.length > 0 || pendingDocuments.length > 0) && (
-                <View style={styles.attachPreview}>
-                  {pendingImages.map((im, i) => (
-                    <View key={`img${i}`} style={styles.attachChipWrap}>
-                      <Image source={{ uri: im.uri }} style={styles.attachThumb} resizeMode="cover" />
-                    </View>
-                  ))}
-                  {pendingDocuments.map((d, i) => (
-                    <View key={`doc${i}`} style={styles.attachChipWrap}>
-                      <Ionicons name="document-text-outline" size={15} color={colors.accent} />
-                      <Text style={styles.attachChip} numberOfLines={1}>{d.name}</Text>
-                    </View>
-                  ))}
-                  {pendingFiles.map((f, i) => (
-                    <View key={`file${i}`} style={styles.attachChipWrap}>
-                      <Ionicons name="attach-outline" size={15} color={colors.accent} />
-                      <Text style={styles.attachChip} numberOfLines={1}>{f.name}</Text>
-                    </View>
-                  ))}
-                  <Pressable onPress={clearPendingAttachments} hitSlop={8} accessibilityRole="button" accessibilityLabel="Anhänge entfernen">
-                    <Ionicons name="close" size={16} color={colors.danger} />
-                  </Pressable>
-                </View>
-              )}
-              <Modal
-                visible={attachOpen}
-                transparent
-                animationType="fade"
-                onDismiss={runPendingAttachAction}
-                onRequestClose={() => setAttachOpen(false)}
-              >
-                <Pressable style={styles.sheetBackdrop} onPress={() => setAttachOpen(false)} accessibilityRole="button" accessibilityLabel="Anhang-Menü schließen">
-                  <Pressable style={styles.attachSheet} onPress={() => {}} >
-                    <View style={styles.attachSheetHandle} />
-                    <Text style={styles.attachSheetTitle}>Anhang hinzufügen</Text>
-                    <View style={styles.attachSheetRow}>
-                      <Pressable onPress={() => presentAfterSheet(() => { void pickImage(); })} style={styles.attachSheetItem} accessibilityRole="button" accessibilityLabel="Bilder">
-                        <View style={styles.attachSheetIcon}><Ionicons name="image-outline" size={22} color={colors.accent} /></View>
-                        <Text style={styles.attachSheetLabel}>Bilder</Text>
-                      </Pressable>
-                      <Pressable onPress={() => presentAfterSheet(() => { void pickCameraImage(); })} style={styles.attachSheetItem} accessibilityRole="button" accessibilityLabel="Kamera">
-                        <View style={styles.attachSheetIcon}><Ionicons name="camera-outline" size={22} color={colors.accent} /></View>
-                        <Text style={styles.attachSheetLabel}>Kamera</Text>
-                      </Pressable>
-                      <Pressable onPress={() => presentAfterSheet(() => { void pickFile(); })} style={styles.attachSheetItem} accessibilityRole="button" accessibilityLabel="Datei">
-                        <View style={styles.attachSheetIcon}><Ionicons name="attach-outline" size={22} color={colors.accent} /></View>
-                        <Text style={styles.attachSheetLabel}>Datei</Text>
-                      </Pressable>
-                      <Pressable onPress={() => presentAfterSheet(() => { void generateImageInChat(); })} style={styles.attachSheetItem} accessibilityRole="button" accessibilityLabel="Bild erstellen">
-                        <View style={styles.attachSheetIcon}><Ionicons name="color-palette-outline" size={22} color={colors.accent} /></View>
-                        <Text style={styles.attachSheetLabel}>Bild erstellen</Text>
-                      </Pressable>
-                      {/* S7: Sprachmodus sass frueher als eigener Knopf neben dem Eingabefeld;
-                          er gehoert wie bei ChatGPT ins "+"-Menue. */}
-                      <Pressable onPress={() => { setAttachOpen(false); haptic("light"); setVoiceOpen(true); }} style={styles.attachSheetItem} accessibilityRole="button" accessibilityLabel="Sprachmodus: Sprache zu Sprache">
-                        <View style={styles.attachSheetIcon}><Ionicons name="radio-outline" size={22} color={colors.accent} /></View>
-                        <Text style={styles.attachSheetLabel}>Sprachmodus</Text>
-                      </Pressable>
-                    </View>
-                    <Pressable onPress={() => setAttachOpen(false)} style={styles.attachSheetCancel} accessibilityRole="button" accessibilityLabel="Abbrechen">
-                      <Text style={styles.attachSheetCancelText}>Abbrechen</Text>
-                    </Pressable>
-                    {/* Projekt-Zuordnung (Sprint v04-rest): Projekte kommen aus dem bereits
-                        geladenen GET /api/projects, Auswahl patcht /api/chats/:id/project. */}
-                    {activeChatId ? (
-                      <View style={{ marginTop: 4 }}>
-                        <Text style={styles.attachSheetTitle}>Projekt</Text>
-                        <View style={styles.projectPickRow}>
-                          <Pressable
-                            onPress={() => { haptic("selection"); void setChatProject(activeChatId, null); }}
-                            style={[styles.srcFilterChip, !chatProjects[activeChatId] && styles.srcFilterChipActive]}
-                            accessibilityRole="button"
-                            accessibilityLabel="Kein Projekt"
-                            accessibilityState={{ selected: !chatProjects[activeChatId] }}
-                          >
-                            <Text style={[styles.srcFilterText, !chatProjects[activeChatId] && styles.srcFilterTextActive]}>Kein Projekt</Text>
-                          </Pressable>
-                          {projectsList.map((p) => {
-                            const aktiv = chatProjects[activeChatId] === p.id;
-                            return (
-                              <Pressable
-                                key={p.id}
-                                onPress={() => { haptic("selection"); void setChatProject(activeChatId, p.id); }}
-                                style={[styles.srcFilterChip, aktiv && styles.srcFilterChipActive]}
-                                accessibilityRole="button"
-                                accessibilityLabel={`Projekt ${p.name}`}
-                                accessibilityState={{ selected: aktiv }}
-                              >
-                                <Text style={[styles.srcFilterText, aktiv && styles.srcFilterTextActive]}>{p.name}</Text>
-                              </Pressable>
-                            );
-                          })}
-                        </View>
-                        {projectsList.length === 0 ? (
-                          <Text style={styles.settingHint}>Noch kein Projekt angelegt — in den Einstellungen unter „Projekte“.</Text>
-                        ) : null}
-                      </View>
-                    ) : null}
-                  </Pressable>
-                </Pressable>
-              </Modal>
-              <View style={styles.inputBar}>
-                {/* Projekt-Chip (Sprint v04-rest): zeigt das aktive Projekt des Chats und
-                    oeffnet dasselbe „+“-Sheet zur Aenderung. */}
-                {activeChatId && !chat.readOnly && projectsList.length > 0 ? (
-                  <Pressable
-                    onPress={() => { haptic("selection"); setAttachOpen(true); }}
-                    style={styles.composerProjectChip}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Projekt: ${projectsList.find((p) => p.id === chatProjects[activeChatId])?.name || "keins"} — ändern`}
-                  >
-                    <Ionicons name="folder-outline" size={12} color={colors.muted} />
-                    <Text style={styles.composerProjectText} numberOfLines={1}>
-                      {projectsList.find((p) => p.id === chatProjects[activeChatId])?.name || "Kein Projekt"}
-                    </Text>
-                  </Pressable>
-                ) : null}
-                {/* S7: Composer wie ChatGPT — rundes "+" links oeffnet das Anhang-Menue,
-                    das Pill-Feld rechts traegt Eingabe, Diktat und Senden. */}
-                <Pressable onPress={() => setAttachOpen((o) => !o)} style={styles.composerPlus} accessibilityRole="button" accessibilityLabel={attachOpen ? "Anhang-Menü schließen" : "Dateien und mehr hinzufügen"}>
-                  <Ionicons name={attachOpen ? "close" : "add"} size={24} color={colors.text} />
-                </Pressable>
-                <View style={styles.composerField}>
-                  <TextInput
-                    style={[
-                      styles.composerInput,
-                      // Schriftgroesse (Einstellung fontSize): Eingabefeld mitziehen,
-                      // sonst wirkt der Regler nur in den Antworten.
-                      fontScale !== 1 && { fontSize: Math.round(16 * fontScale), lineHeight: Math.round(22 * fontScale) },
-                    ]}
-                    value={input}
-                    onChangeText={setInput}
-                    placeholder="Nachricht an KittyAI …"
-                    placeholderTextColor={colors.muted}
-                    multiline
-                    textAlignVertical="top"
-                    autoCapitalize="sentences"
-                    autoCorrect
-                    spellCheck
-                    scrollEnabled
-                    // Einstellung sendOnEnter: an = Return SENDET (ChatGPT-Verhalten),
-                    // aus = Return fuegt einen Zeilenumbruch ein (gesendet wird dann
-                    // ueber den Pfeil). submitBehavior "newline" laesst die Tastatur offen.
-                    onSubmitEditing={uiSettings.sendOnEnter ? () => send() : undefined}
-                    submitBehavior={uiSettings.sendOnEnter ? "submit" : "newline"}
-                    returnKeyType={uiSettings.sendOnEnter ? "send" : "default"}
-                    accessibilityLabel="Nachricht an KittyAI"
-                  />
-                  {isThisChatBusy ? (
-                    <Pressable onPress={() => abort(activeChatId || undefined)} style={[styles.micBtn, styles.stopBtn]} accessibilityLabel="Antwort stoppen">
-                      <Ionicons name="stop" size={16} color="#ffffff" />
-                    </Pressable>
-                  ) : (
-                    <Animated.View style={{ transform: [{ scale: micPulse }] }}>
-                      <Pressable onPress={toggleMic} style={[styles.micBtn, listening && styles.micBtnActive]} accessibilityLabel={listening ? "Diktat beenden" : "Diktieren"}>
-                        <Ionicons name="mic" size={18} color={listening ? "#ffffff" : colors.text} />
-                      </Pressable>
-                    </Animated.View>
-                  )}
-                  <Animated.View style={{ transform: [{ scale: sendScale }] }}>
-                    <Pressable
-                      onPress={() => send()}
-                      accessibilityLabel="Nachricht senden"
-                      onPressIn={() => Animated.spring(sendScale, { toValue: 0.88, useNativeDriver: true, friction: 6 }).start()}
-                      onPressOut={() => Animated.spring(sendScale, { toValue: 1, useNativeDriver: true, friction: 6 }).start()}
-                      disabled={isThisChatBusy || (!input.trim() && !pendingImages.length && !pendingFiles.length && !pendingDocuments.length)}
-                      style={[styles.sendBtn, (isThisChatBusy || (!input.trim() && !pendingImages.length && !pendingFiles.length && !pendingDocuments.length)) && styles.sendBtnDisabled]}
-                    >
-                      <Ionicons name="arrow-up" size={20} color="#ffffff" />
-                    </Pressable>
-                  </Animated.View>
-                </View>
-              </View>
-
-              <Text style={styles.disclaimer}>KittyAI kann Fehler machen — wichtige Informationen prüfen.</Text>
-            </KeyboardAvoidingView>
+      <Composer
+        chatId={activeChatId}
+        readOnly={!!chat.readOnly}
+        busy={isThisChatBusy}
+        replyingTo={replyingTo}
+        onCancelReply={() => setReplyingTo(null)}
+        pendingImages={pendingImages}
+        pendingFiles={pendingFiles}
+        pendingDocuments={pendingDocuments}
+        onClearAttachments={clearPendingAttachments}
+        attachOpen={attachOpen}
+        onToggleAttach={() => setAttachOpen((o) => !o)}
+        onOpenAttach={() => setAttachOpen(true)}
+        onCloseAttach={() => setAttachOpen(false)}
+        onDismissAttach={runPendingAttachAction}
+        onPickImage={() => presentAfterSheet(() => { void pickImage(); })}
+        onPickCamera={() => presentAfterSheet(() => { void pickCameraImage(); })}
+        onPickFile={() => presentAfterSheet(() => { void pickFile(); })}
+        onGenerateImage={() => presentAfterSheet(() => { void generateImageInChat(); })}
+        onOpenVoice={() => setVoiceOpen(true)}
+        projectsList={projectsList}
+        chatProjects={chatProjects}
+        onSetProject={(chatId, projectId) => { void setChatProject(chatId, projectId); }}
+        input={input}
+        onChangeInput={setInput}
+        fontScale={fontScale}
+        sendOnEnter={uiSettings.sendOnEnter}
+        onSend={() => send()}
+        onAbort={() => abort(activeChatId || undefined)}
+        listening={listening}
+        onToggleMic={toggleMic}
+        micPulse={micPulse}
+        sendScale={sendScale}
+      />
     </>
   );
   const listenAnsicht = (
-    <>
-            {updateReady ? (
-              <Pressable
-                onPress={() => { void Updates.reloadAsync().catch(() => {}); }}
-                style={styles.updateBar}
-                accessibilityRole="button"
-                accessibilityLabel="Update laden und App neu starten"
-              >
-                <Ionicons name="cloud-download-outline" size={15} color={colors.accent} />
-                <Text style={styles.updateBarText}>Neue Version geladen — antippen zum Neustart</Text>
-              </Pressable>
-            ) : null}
-            <View style={{ paddingHorizontal: 12, paddingBottom: 8, flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <View style={{ flex: 1 }}>
-                <SearchField
-                  value={chatSearch}
-                  onChangeText={setChatSearch}
-                  placeholder="Chats durchsuchen"
-                  // Liste filtert sofort lokal; die Server-Suche laeuft 300 ms nach dem
-                  // letzten Tastendruck und erst ab 2 Zeichen.
-                  debounceMs={300}
-                  onDebouncedChange={setSuchBegriffServer}
-                />
-              </View>
-              <Pressable onPress={() => setSettingsOpen(true)} hitSlop={10} accessibilityRole="button" accessibilityLabel="Einstellungen öffnen" style={styles.settingsGear}>
-                <Ionicons name="settings-outline" size={20} color={colors.muted} />
-              </Pressable>
-            </View>
-            {chatSearch.trim().length >= 2 ? (
-              <Text style={styles.searchHitHint}>
-                {serverSucheLaeuft
-                  ? "Suche auch auf dem Server …"
-                  : `${orderedChats.length} Treffer${serverSuchTreffer.length ? " · inkl. Server-Verläufe" : ""}`}
-              </Text>
-            ) : null}
-            <FolderBar
-              folders={folders}
-              folderFilter={folderFilter}
-              onSelect={(id) => setFolderFilter(id)}
-              onOpenFolderModal={(mode, folderId) => openFolderModal(mode, folderId)}
-            />
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.srcFilterScroll} contentContainerStyle={styles.srcFilterRow}>
-              {([["all", "Alle"], ["app", "Gerät"], ["server", "Server"], ["whatsapp", "WhatsApp"], ["terminal", "Terminal"]] as const).map(([k, label]) => (
-                <Pressable key={k} onPress={() => { filterPickedRef.current = true; setChatFilter(k as ChatFilter); }} style={[styles.srcFilterChip, chatFilter === k && styles.srcFilterChipActive]} hitSlop={4} accessibilityRole="tab" accessibilityLabel={`${label} (${sourceCounts[k]} Chats)`} accessibilityState={{ selected: chatFilter === k }}>
-                  <Text style={[styles.srcFilterText, chatFilter === k && styles.srcFilterTextActive]}>{`${label} ${sourceCounts[k]}`}</Text>
-                </Pressable>
-              ))}
-              <Pressable onPress={() => syncServerChats()} style={styles.srcFilterChip} hitSlop={6} accessibilityRole="button" accessibilityLabel="Server-Chats neu laden">
-                <Ionicons name="refresh" size={13} color={colors.muted} />
-              </Pressable>
-              {/* S7: Archiv-Ansicht (archivierte Chats sind sonst ausgeblendet) */}
-              <Pressable
-                onPress={() => setArchivAnzeigen((v) => !v)}
-                style={[styles.srcFilterChip, archivAnzeigen && styles.srcFilterChipActive]}
-                hitSlop={4}
-                accessibilityRole="switch"
-                accessibilityState={{ checked: archivAnzeigen }}
-                accessibilityLabel={archivAnzeigen ? "Archiv ausblenden" : "Archiv anzeigen"}
-              >
-                <Text style={[styles.srcFilterText, archivAnzeigen && styles.srcFilterTextActive]}>{`Archiv ${archivAnzahl}`}</Text>
-              </Pressable>
-              {/* Werkzeug-Zeilen im Turn-Volltext ("· Werkzeug: bash") an/aus */}
-              <Pressable
-                onPress={() => setShowTurnToolLines((v) => !v)}
-                style={[styles.srcFilterChip, showTurnToolLines && styles.srcFilterChipActive]}
-                hitSlop={4}
-                accessibilityRole="checkbox"
-                accessibilityState={{ checked: showTurnToolLines }}
-                accessibilityLabel={showTurnToolLines ? "Werkzeug-Zeilen im Antworttext ausblenden" : "Werkzeug-Zeilen im Antworttext einblenden"}
-              >
-                <Text style={[styles.srcFilterText, showTurnToolLines && styles.srcFilterTextActive]}>· Werkzeug</Text>
-              </Pressable>
-            </ScrollView>
-            {projectsList.length > 0 ? (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.srcFilterScroll} contentContainerStyle={styles.srcFilterRow}>
-                <Pressable onPress={() => setProjectFilter("")} style={[styles.srcFilterChip, !projectFilter && styles.srcFilterChipActive]} hitSlop={4} accessibilityRole="tab" accessibilityLabel="Alle Projekte" accessibilityState={{ selected: !projectFilter }}>
-                  <Text style={[styles.srcFilterText, !projectFilter && styles.srcFilterTextActive]}>Alle Projekte</Text>
-                </Pressable>
-                {projectsList.map((p) => (
-                  <Pressable key={p.id} onPress={() => setProjectFilter(p.id)} style={[styles.srcFilterChip, projectFilter === p.id && styles.srcFilterChipActive]} hitSlop={4} accessibilityRole="tab" accessibilityLabel={`Projekt ${p.name} (${projectCounts[p.id] || 0} Chats)`} accessibilityState={{ selected: projectFilter === p.id }}>
-                    <Text style={[styles.srcFilterText, projectFilter === p.id && styles.srcFilterTextActive]}>{`${p.name} ${projectCounts[p.id] || 0}`}</Text>
-                  </Pressable>
-                ))}
-              </ScrollView>
-            ) : null}
-            <FlatList
-              data={orderedChats}
-              keyExtractor={(c) => c.id}
-              renderItem={(p) => (
-                <SichererBlock bereich="chatzeile" kompakt resetKey={p.item.id}>
-                  {p.item.pinned && p.item.id === firstPinnedId ? (
-                    <Text style={styles.sectionLabel}>Angeheftet</Text>
-                  ) : null}
-                  {p.item.starred && !p.item.pinned && p.item.id === firstStarredId ? (
-                    <Text style={styles.sectionLabel}>Stern</Text>
-                  ) : null}
-                  {renderChatItem(p)}
-                </SichererBlock>
-              )}
-              initialNumToRender={12}
-              maxToRenderPerBatch={12}
-              updateCellsBatchingPeriod={50}
-              windowSize={7}
-              removeClippedSubviews
-              style={styles.list}
-              contentContainerStyle={styles.listContent}
-              ListEmptyComponent={
-                <View style={styles.empty}>
-                  <Text style={styles.emptyTitle}>{archivAnzeigen ? "Archiv ist leer" : "Womit kann ich dir helfen?"}</Text>
-                  {archivAnzeigen ? null : (
-                    <>
-                      <Text style={styles.emptyText}>Neue Unterhaltung oder einen Vorschlag antippen:</Text>
-                      <View style={styles.suggestionRow}>
-                        {["Recherchiere etwas für mich", "Fasse den Tag zusammen", "Schreibe mir eine Nachricht", "Erkläre mir ein Thema"].map((s) => (
-                          <Pressable
-                            key={s}
-                            accessibilityRole="button"
-                            accessibilityLabel={`Vorschlag: ${s}`}
-                            onPress={() => { newChat(); setInput(s); }}
-                            style={styles.suggestionChip}
-                          >
-                            <Text style={styles.suggestionChipText}>{s}</Text>
-                          </Pressable>
-                        ))}
-                      </View>
-                    </>
-                  )}
-                </View>
-              }
-            />
-    </>
+    <ChatList
+      updateReady={!!updateReady}
+      onReloadUpdate={() => { void Updates.reloadAsync().catch(() => {}); }}
+      chatSearch={chatSearch}
+      onChangeChatSearch={setChatSearch}
+      onDebouncedSearch={setSuchBegriffServer}
+      serverSucheLaeuft={serverSucheLaeuft}
+      trefferAnzahl={orderedChats.length}
+      serverTrefferAnzahl={serverSuchTreffer.length}
+      folders={folders}
+      folderFilter={folderFilter}
+      onSelectFolder={(id) => setFolderFilter(id)}
+      onOpenFolderModal={(mode, folderId) => openFolderModal(mode, folderId)}
+      chatFilter={chatFilter}
+      onPickFilter={(k) => { filterPickedRef.current = true; setChatFilter(k); }}
+      sourceCounts={sourceCounts}
+      onSyncServerChats={() => syncServerChats()}
+      archivAnzeigen={archivAnzeigen}
+      onToggleArchiv={() => setArchivAnzeigen((v) => !v)}
+      archivAnzahl={archivAnzahl}
+      showTurnToolLines={showTurnToolLines}
+      onToggleTurnToolLines={() => setShowTurnToolLines((v) => !v)}
+      projects={projectsList}
+      projectFilter={projectFilter}
+      onSelectProject={setProjectFilter}
+      projectCounts={projectCounts}
+      onOpenSettings={() => setSettingsOpen(true)}
+      data={orderedChats}
+      firstPinnedId={firstPinnedId}
+      firstStarredId={firstStarredId}
+      activeChatId={activeChatId}
+      busyChatIds={busyChatIds}
+      uiSettings={uiSettings}
+      onOpenChat={(id) => openChat(id)}
+      onOpenChatMenu={(id) => setChatMenuId(id)}
+      onSuggestion={(s) => { newChat(); setInput(s); }}
+    />
   );
   // Verbrauchszeile des „…"-Menues (S8: Text unveraendert aus dem Sheet gezogen).
   const verbrauchsZeile = `${activeChatId && chatUsage && chatUsage.tokens > 0 ? `Dieser Chat: ${fmtTokens(chatUsage.tokens)} · ${fmtUsd(chatUsage.cost)} · ` : ""}${
@@ -5645,57 +5182,18 @@ export default function App() {
         onClose={() => setVoiceOpen(false)}
       />
 
-      <View style={styles.header}>
-        {/* Gleiche Breite links wie rechts (2 Icons), damit der Titel wirklich mittig steht. */}
-        <View style={styles.headerSide}>
-          {activeChatId && tab === "chats" ? (
-            <Pressable onPress={() => openChat(null)} style={styles.headerIconBtn} hitSlop={8} accessibilityRole="button" accessibilityLabel="Zurück">
-              <Ionicons name="chevron-back" size={24} color={colors.text} />
-            </Pressable>
-          ) : null}
-        </View>
-        {/* S7: Kopfzeile wie ChatGPT — kein Logo, keine Guthaben-Zeile, Titel zentriert,
-            rechts nur Neu (Stift) und "…" (Verbrauch, Vorlesen, Loeschen, Einstellungen). */}
-        <View style={styles.headerTitles}>
-          <Text style={[styles.headerTitle, activeChatId && tab === "chats" ? styles.headerTitleCentered : null]} numberOfLines={1}>
-            {activeChatId && tab === "chats" ? activeChat?.title || "Chat" : "KittyAI"}
-          </Text>
-          {/* S7: Modellwahl sitzt wie bei ChatGPT als kleine Unterzeile im Kopf,
-              nicht in einer eigenen Leiste ueber dem Composer. */}
-          {tab === "chats" ? (
-            <View style={styles.headerSubRow}>
-              <Pressable onPress={() => setModelMenuOpen(true)} style={styles.modelBarChip} hitSlop={6} accessibilityRole="button" accessibilityLabel="Modell wählen">
-                <Text style={styles.modelBarText} numberOfLines={1}>{modelOptions().find((o) => o.key === activeModel)?.label ?? "FLASH"}</Text>
-                <Ionicons name="chevron-down" size={11} color={colors.muted} />
-              </Pressable>
-              {/* Auto-Modus (wie Claude Codes auto mode): an = Werkzeuge laufen ohne
-                  Freigabe-Karten. Punkt + Farbe als Zustandsanzeige. */}
-              <Pressable
-                onPress={() => void toggleAutoMode()}
-                style={[styles.modelBarChip, autoMode && styles.autoModeChipOn]}
-                hitSlop={6}
-                accessibilityRole="switch"
-                accessibilityState={{ checked: autoMode }}
-                accessibilityLabel="Auto-Modus"
-                accessibilityHint="Werkzeuge ohne Freigabe-Karten ausführen"
-              >
-                <View style={[styles.autoModeDot, autoMode && styles.autoModeDotOn]} />
-                <Text style={[styles.modelBarText, autoMode && styles.autoModeTextOn]}>Auto</Text>
-              </Pressable>
-            </View>
-          ) : null}
-        </View>
-        <View style={styles.headerActions}>
-          {activeChatId && tab === "chats" ? null : (
-            <Pressable onPress={() => newChat()} style={styles.headerIconBtn} hitSlop={6} accessibilityRole="button" accessibilityLabel="Neuer Chat">
-              <Ionicons name="create-outline" size={21} color={colors.text} />
-            </Pressable>
-          )}
-          <Pressable onPress={() => setMoreOpen(true)} style={styles.headerIconBtn} hitSlop={6} accessibilityRole="button" accessibilityLabel="Mehr Optionen">
-            <Ionicons name="ellipsis-horizontal" size={21} color={colors.text} />
-          </Pressable>
-        </View>
-      </View>
+      <AppHeader
+        titel={activeChatId && tab === "chats" ? activeChat?.title || "Chat" : "KittyAI"}
+        imChat={!!activeChatId && tab === "chats"}
+        chatsTab={tab === "chats"}
+        modellLabel={modelOptions().find((o) => o.key === activeModel)?.label ?? "FLASH"}
+        autoMode={autoMode}
+        onBack={() => openChat(null)}
+        onNewChat={() => newChat()}
+        onOpenModelMenu={() => setModelMenuOpen(true)}
+        onToggleAutoMode={() => void toggleAutoMode()}
+        onOpenMore={() => setMoreOpen(true)}
+      />
 
 
       <TabsHeader
