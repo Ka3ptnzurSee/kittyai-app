@@ -8,6 +8,13 @@ import { colors, oaicolors } from "../theme.ts";
 
 const styleSrc = readFileSync(new URL("../styles.ts", import.meta.url), "utf8");
 const appSrc = readFileSync(new URL("../App.tsx", import.meta.url), "utf8");
+// Sprint S8 Runde 2: Kopfzeile, Chatliste und Chatzeile sind eigene Komponenten
+// (ui/AppHeader.tsx, ui/ChatList.tsx, ui/ChatRow.tsx) — dieselben Aussagen, nur
+// an der neuen Stelle gelesen.
+const headerSrc = readFileSync(new URL("../ui/AppHeader.tsx", import.meta.url), "utf8");
+const listSrc = readFileSync(new URL("../ui/ChatList.tsx", import.meta.url), "utf8");
+const rowSrc = readFileSync(new URL("../ui/ChatRow.tsx", import.meta.url), "utf8");
+const composerSrc = readFileSync(new URL("../ui/Composer.tsx", import.meta.url), "utf8");
 const mdSrc = readFileSync(new URL("../Markdown.tsx", import.meta.url), "utf8");
 
 test("S7: Typografie 15/22 in beiden Rollen (OAITokens)", () => {
@@ -25,38 +32,40 @@ test("S7: Composer-Stile (rundes Plus, Pill-Feld) vorhanden", () => {
   for (const key of ["composerPlus", "composerField", "composerInput"]) {
     assert.match(styleSrc, new RegExp(`${key}: \\{`), key);
   }
-  assert.match(appSrc, /styles\.composerPlus/);
-  assert.match(appSrc, /styles\.composerField/);
+  assert.match(composerSrc, /styles\.composerPlus/);
+  assert.match(composerSrc, /styles\.composerField/);
   // Der Zeichenzaehler ueber dem Eingabefeld ist wie bei ChatGPT raus.
   assert.equal(appSrc.includes("styles.counterRow"), false);
+  assert.equal(composerSrc.includes("styles.counterRow"), false);
 });
 
 test("S7: Kopfzeile ohne K-Logo und ohne Guthaben-Zeile", () => {
   assert.equal(appSrc.includes("styles.logoText"), false);
-  assert.equal(/<View style=\{styles\.header\}>[\s\S]*styles\.usageSub/.test(appSrc), false);
-  assert.match(appSrc, /accessibilityLabel="Mehr Optionen"/);
+  assert.equal(headerSrc.includes("styles.logoText"), false);
+  assert.equal(/<View style=\{styles\.header\}>[\s\S]*styles\.usageSub/.test(headerSrc), false);
+  assert.match(headerSrc, /accessibilityLabel="Mehr Optionen"/);
 });
 
 test("S7: Listen-Gruppen Angeheftet/Stern und Archiv-Umschalter", () => {
-  assert.match(appSrc, />Angeheftet</);
-  assert.match(appSrc, />Stern</);
+  assert.match(listSrc, />Angeheftet</);
+  assert.match(listSrc, />Stern</);
   assert.match(appSrc, /setArchivAnzeigen/);
   assert.match(appSrc, /archivAnzeigen \? !!c\.archived : !c\.archived/);
 });
 
 test("S7: leere Zustaende wie ChatGPT (Begruessung + Vorschlaege in der Liste)", () => {
   // Listen-Empty-State (nicht der Chat-Begruessungstext): Ueberschrift + Vorschlags-Chips.
-  assert.match(appSrc, /archivAnzeigen \? "Archiv ist leer" : "Womit kann ich dir helfen\?"/);
-  assert.match(appSrc, /accessibilityLabel=\{`Vorschlag: \$\{s\}`\}/);
+  assert.match(listSrc, /archivAnzeigen \? "Archiv ist leer" : "Womit kann ich dir helfen\?"/);
+  assert.match(listSrc, /accessibilityLabel=\{`Vorschlag: \$\{s\}`\}/);
   assert.match(styleSrc, /suggestionChip: \{/);
 });
 
 test("S7: Chatzeile haelt Quelle + relative Zeit und 2 Titelzeilen", () => {
   // USER.md: Titel 2 Zeilen (ellipsize tail), Metazeile Quelle + relative Zeit darunter.
-  assert.match(appSrc, /numberOfLines=\{2\} ellipsizeMode="tail">\s*\{item\.title \|\| "Chat"\}/);
+  assert.match(rowSrc, /numberOfLines=\{2\} ellipsizeMode="tail">\s*\{item\.title \|\| "Chat"\}/);
   // Zeit nur bei gueltigem updatedAt (sonst stuende "01.01.70" in der Zeile) und nur,
   // wenn die Einstellung showTimestamps sie erlaubt (Sprint v04-rest).
-  assert.match(appSrc, /\$\{srcText \|\| "App"\}\$\{uiSettings\.showTimestamps && item\.updatedAt > 0 \? ` · \$\{relativeTime\(item\.updatedAt\)\}`/);
+  assert.match(rowSrc, /\$\{srcText \|\| "App"\}\$\{uiSettings\.showTimestamps && item\.updatedAt > 0 \? ` · \$\{relativeTime\(item\.updatedAt\)\}`/);
 });
 
 test("S9: entfaellte Styles sind wirklich weg", () => {

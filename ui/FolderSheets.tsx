@@ -45,6 +45,9 @@ export function RenameChatModal({
   );
 }
 
+/** Zustand der Ordner-Dialoge (null = geschlossen) — App.tsx haelt ihn, hier ist die Form definiert. */
+export type FolderModalState = { mode: "create" | "rename" | "edit"; folderId?: string; parentId?: string | null } | null;
+
 /** Ordner anlegen/bearbeiten (Name + Beschreibung für die KI-Zuordnung). */
 export function FolderModal({
   modal,
@@ -57,7 +60,7 @@ export function FolderModal({
   onCreateChild,
   onDelete,
 }: {
-  modal: { mode: "create" | "rename" | "edit"; folderId?: string; parentId?: string | null } | null;
+  modal: FolderModalState;
   name: string;
   description: string;
   onChangeName: (value: string) => void;
