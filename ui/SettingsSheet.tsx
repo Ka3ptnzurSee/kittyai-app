@@ -55,15 +55,16 @@ export function SettingsSheet({
     setError("");
     const base = serverUrl.replace(/\/+$/, "");
     fetch(`${base}/api/settings`, { headers: authHeaders(), signal: AbortSignal.timeout(10000) })
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then((d: any) => {
+      .then(async (r) => (r.ok ? { ok: true as const, body: await r.json() } : { ok: false as const, status: r.status }))
+      .then((res) => {
         if (!alive) return;
-        const safe = normalizeSettings(d?.settings);
-        if (!safe) return;
+        if (!res.ok) { setError(`Einstellungen nicht ladbar (HTTP ${res.status})`); return; }
+        const safe = normalizeSettings((res.body as any)?.settings);
+        if (!safe) { setError("Einstellungen nicht ladbar (Antwort unbrauchbar)"); return; }
         setSettings(safe);
         onSettingsRef.current?.(safe);
       })
-      .catch((e) => { if (alive) setError(`Einstellungen nicht ladbar (${e?.message || "Netz"})`); });
+      .catch((e) => { if (alive) setError(`Einstellungen nicht ladbar (${e instanceof Error ? e.message : "Netz"})`); });
     return () => { alive = false; };
     // onSettings absichtlich nicht in den Deps (Ref statt Dep): sonst Neuladen bei jedem Render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -84,13 +85,15 @@ export function SettingsSheet({
         signal: AbortSignal.timeout(10000),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const d: any = await res.json();
+      const d = (await res.json()) as { settings?: unknown } | null;
       const safe = normalizeSettings(d?.settings);
+      if (!safe) throw new Error("Antwort unbrauchbar");
       setError("");
-      if (safe) { setSettings(safe); onSettingsRef.current?.(safe); }
-    } catch (e: any) {
+      setSettings(safe);
+      onSettingsRef.current?.(safe);
+    } catch (e) {
       setSettings(before); // nicht anzeigen, was der Server nicht kennt
-      setError(`Speichern fehlgeschlagen (${e?.message || "Netz"}) — Wert zurückgenommen`);
+      setError(`Speichern fehlgeschlagen (${e instanceof Error ? e.message : "Netz"}) — Wert zurückgenommen`);
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -104,6 +107,7 @@ export function SettingsSheet({
           <View style={styles.attachSheetHandle} importantForAccessibility="no-hide-descendants" />
           <Text style={styles.attachSheetTitle}>Einstellungen</Text>
           {error ? <Text style={styles.pairError}>{error}</Text> : null}
+          {busy ? <Text style={styles.settingHint}>Speichert …</Text> : null}
           <ScrollView showsVerticalScrollIndicator style={{ maxHeight: 420 }}>
             {settings ? (
               <>
