@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert";
 import { isGeneratedFileHref, fileExtOf, isFallbackReply, mirrorOffset } from "../lib.ts";
-import { joinTurnSegments, longestTurnText, turnTextOfLastTurn, collapseTurnBubbles, turnKeyOf, INCOMPLETE_TURN_HINT, TURN_TOOL_PREFIX, TURN_SEGMENT_SEP, isRestartErrorKind, isRestartErrorText, RESTART_RELOAD_DELAYS_MS, shouldCollapseBubble, COLLAPSED_HINT, MAX_INLINE_TEXT_CHARS, LOCAL_TRUNC_MARKER, hasLocalTruncation, healTruncatedMessages, createOpenedRegistry, Utf8Decoder, SseParser, argSummary, breakLongLines, breakUnbreakable, formatTime, relativeTime, presetCron, cronLabel, toolMeta, toolLabel, safeImageUri, absoluteImageUri, compactChatsForStorage, trimChatsForStorage, mergeServerTail, MAX_STORAGE_CHARS, MAX_STORED_MESSAGES, sanitizeLoadedMessages, stripErrorFlags, rehaTagName, parseDatum, filterChatsBySource, chatSourceCounts, shouldAutoLoadOlder, nextAutoWindow, nextManualWindow, CHAT_WINDOW_MAX, CHAT_WINDOW_INIT, chatWindowSlice, chatWindowHidden, zahlDe } from "../lib.ts";
+import { joinTurnSegments, longestTurnText, turnTextOfLastTurn, collapseTurnBubbles, turnKeyOf, INCOMPLETE_TURN_HINT, TURN_TOOL_PREFIX, TURN_SEGMENT_SEP, isRestartErrorKind, isRestartErrorText, RESTART_RELOAD_DELAYS_MS, LOCAL_TRUNC_MARKER, hasLocalTruncation, healTruncatedMessages, createOpenedRegistry, Utf8Decoder, SseParser, argSummary, breakLongLines, breakUnbreakable, formatTime, relativeTime, presetCron, cronLabel, toolMeta, toolLabel, safeImageUri, absoluteImageUri, compactChatsForStorage, trimChatsForStorage, mergeServerTail, MAX_STORAGE_CHARS, MAX_STORED_MESSAGES, sanitizeLoadedMessages, stripErrorFlags, rehaTagName, parseDatum, filterChatsBySource, chatSourceCounts, shouldAutoLoadOlder, nextAutoWindow, nextManualWindow, CHAT_WINDOW_MAX, CHAT_WINDOW_INIT, chatWindowSlice, chatWindowHidden, zahlDe } from "../lib.ts";
 
 test("Utf8Decoder dekodiert ASCII", () => {
   const d = new Utf8Decoder();
@@ -257,21 +257,17 @@ test("absoluteImageUri macht /generated/-Pfade absolut, blockt Fremdschemata", (
 });
 
 // ── Layout-Schutz: „unendlich lange weiße Balken" ──────────────────────────
-import { tooTall, normalizeBlankRuns, stripDilFences, isBlankAiMessage, MAX_BUBBLE_PT, BUBBLE_PREVIEW_PT } from "../lib.ts";
+import { normalizeBlankRuns, stripDilFences, isBlankAiMessage } from "../lib.ts";
+import * as libModul from "../lib.ts";
 
-test("tooTall: Schwelle greift, Müll-Werte crashen nicht", () => {
-  assert.strictEqual(tooTall(0), false);
-  assert.strictEqual(tooTall(1200), false);
-  assert.strictEqual(tooTall(MAX_BUBBLE_PT), false);
-  assert.strictEqual(tooTall(MAX_BUBBLE_PT + 1), true);
-  assert.strictEqual(tooTall(50000), true);
-  // feindliche Eingaben
-  assert.strictEqual(tooTall(NaN), false);
-  assert.strictEqual(tooTall(Infinity), false);
-  assert.strictEqual(tooTall(-1), false);
-  assert.strictEqual(tooTall("4999" as unknown as number), false);
-  assert.strictEqual(tooTall("13000" as unknown as number), true);
-  assert.ok(BUBBLE_PREVIEW_PT < MAX_BUBBLE_PT);
+// Sprint S12 (18.12.2026): das Einklappen einer zu großen Blase ist ENTFALLEN.
+// Die früheren Tests dafür (tooTall/MAX_BUBBLE_PT/BUBBLE_PREVIEW_PT) entfallen
+// MIT der Funktion — die Zusicherung ist jetzt umgekehrt und genauso streng:
+// die Helfer dürfen NICHT mehr exportiert werden (sonst kommt der Pfad zurück).
+test("S12: kein Einklapp-/Höhendeckel-Pfad mehr im Modul", () => {
+  for (const name of ["shouldCollapseBubble", "tooTall", "MAX_BUBBLE_PT", "BUBBLE_PREVIEW_PT", "COLLAPSED_HINT", "MAX_INLINE_TEXT_CHARS"]) {
+    assert.equal(name in libModul, false, `${name} muss mit dem Einklappen entfernt sein`);
+  }
 });
 
 test("normalizeBlankRuns: hunderte Leerzeilen werden zusammengefasst", () => {
@@ -480,8 +476,9 @@ test("mergeServerTail ignoriert einen Server, der hinterherhängt (Frage nie ang
 test("Text 9000 Zeichen → wird vollständig gerendert (kein Auto-Collapse)", () => {
   const text = ("Zeile mit Inhalt\n".repeat(600) + "x".repeat(9000)).slice(0, 9000);
   assert.strictEqual(text.length, 9000);
-  assert.strictEqual(shouldCollapseBubble(text), false, "9000 Z darf NICHT eingeklappt werden");
-  // und die lokale Speicherung kappt 9000 Z ebenfalls nicht (kein Verlust)
+  // S12: die Blase kappt nicht mehr (kein shouldCollapseBubble) — der Text kommt
+  // unverändert bis in die Anzeige, und die lokale Speicherung kappt 9000 Z auch nicht.
+  assert.equal("shouldCollapseBubble" in libModul, false, "kein Einklappen mehr (S12)");
   const chats = [{ id: "c1", messages: [{ id: "m1", role: "assistant", text }] }];
   const out = compactChatsForStorage(chats);
   const stored = String((out[0].messages[0] as { text: string }).text);
@@ -489,12 +486,12 @@ test("Text 9000 Zeichen → wird vollständig gerendert (kein Auto-Collapse)", (
   assert.strictEqual(hasLocalTruncation(stored), false);
 });
 
-test("Text > 12k → Hinweiszeile vorhanden (kein kommentarloser Schnitt)", () => {
-  const text = "x".repeat(MAX_INLINE_TEXT_CHARS + 1);
-  assert.strictEqual(shouldCollapseBubble(text), true);
-  assert.match(COLLAPSED_HINT, /gek\u00fcrzt/);
-  assert.match(COLLAPSED_HINT, /volle Antwort/);
-  // gespeicherter Text trägt den Kürzungsmarker (Volltext lädt nach)
+test("Text > 12k → kein Kürzungs-Hinweis in der Blase (Hinweiszeile entfällt mit S12)", () => {
+  const text = "x".repeat(12_001);
+  // Die frühere Anzeige-Grenze (12000 Z → COLLAPSED_HINT) ist entfernt; es gibt
+  // keinen Hinweis mehr, weil die Blase alles zeigt.
+  assert.equal("COLLAPSED_HINT" in libModul, false, "Hinweiszeile gehört zum entfernten Einklappen");
+  // gespeicherter Text trägt dagegen weiter den Kürzungsmarker (Server-Volltext lädt nach)
   const chats = [{ id: "c2", messages: [{ id: "m2", role: "assistant", text: "y".repeat(50000) }] }];
   const out = compactChatsForStorage(chats);
   const stored = String((out[0].messages[0] as { text: string }).text);

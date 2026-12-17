@@ -95,35 +95,11 @@ export function breakUnbreakable(s: string, max = 120): string {
 }
 
 // ── Layout-Schutz gegen „unendlich lange weiße Balken" ─────────────────────
-// Ein einzelner Message-Block, der höher rendert als ein paar Bildschirme, macht
-// die FlatList unscrollbar: er schiebt alles andere weg und zeigt nur noch leere
-// Fläche („keine Nachrichten mehr lesbar"). Deshalb wird JEDE Blase gemessen und
-// oberhalb der Grenze eingeklappt (aufklappbar) — egal WELCHE Daten sie aufblähen.
-export const MAX_BUBBLE_PT = 12_000; // Sicherheitsnetz (~250–400 Zeilen) — erst GANZ oben einklappen
-export const BUBBLE_PREVIEW_PT = 1200; // eingeklappte Höhe, wenn eine Blase wirklich zu groß ist
-/** Ab dieser Textlänge wird eine Antwort eingeklappt (12000 Z ≈ 250 Zeilen ≈ 3–4 Displays).
- *  Darunter wird IMMER vollständig gerendert — der frühere 6000-pt-Deckel hat normale
- *  lange Antworten (9000 Z) ohne echten Grund abgeschnitten. */
-export const MAX_INLINE_TEXT_CHARS = 12_000;
-/** Sichtbarer Hinweis am Ende einer eingeklappten Blase (kein kommentarloser Schnitt). */
-export const COLLAPSED_HINT = "… gekürzt – tippen für volle Antwort";
-
-/** Ist die gemessene Höhe so groß, dass sie den Chat unlesbar macht? */
-export function tooTall(height: number, limit = MAX_BUBBLE_PT): boolean {
-  const n = Number(height);
-  return Number.isFinite(n) && n > limit;
-}
-
-/**
- * Soll diese Blase eingeklappt werden?
- * Früher: nur Höhe > 6000 pt (>6000 Z) → eingeklappt auf 1200 pt mit `overflow:hidden`,
- * also ein harter Schnitt mitten im Text. Jetzt: erst oberhalb von `MAX_INLINE_TEXT_CHARS`
- * Zeichen (oder wenn ein Datenblock das Höhen-Sicherheitsnetz sprengt).
- */
-export function shouldCollapseBubble(text: string, height = 0): boolean {
-  if (String(text ?? "").length > MAX_INLINE_TEXT_CHARS) return true;
-  return tooTall(height);
-}
+// Früher wurde eine Blase ab 12 000 Zeichen / 12 000 pt gemessen und auf 1200 pt
+// eingeklappt („… gekürzt – tippen für volle Antwort"). Sprint S12 (18.12.2026) hat
+// das Einklappen KOMPLETT entfernt: eine Antwort steht immer vollständig da — auch
+// 16k, 30k oder 50k Zeichen mit samt Werkzeug- und DIL-Blöcken. Gegen die Riesenhöhe
+// wirkt nur noch normalizeBlankRuns() (hunderte Leerzeilen aus kaputten Tool-Ausgaben).
 
 /**
  * Langen Leerzeilen-Lauf zusammenfassen. Hunderte Leerzeilen (z. B. aus einer

@@ -75,12 +75,10 @@ export const styles = StyleSheet.create({
   msgImage: { width: "100%", height: 260, borderRadius: 12, marginTop: 8, backgroundColor: "transparent" },
   imgFailedRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 6 },
   imgFailedText: { color: colors.muted, fontSize: 13, fontStyle: "italic" },
-  tooBigRow: { flexDirection: "row", alignItems: "flex-start", gap: 6, marginTop: 6, marginBottom: 8, maxWidth: "86%", paddingHorizontal: 4 },
   msgActions: { flexDirection: "row", alignItems: "center", gap: 16, marginTop: 2, marginBottom: 10, paddingHorizontal: 6 },
   msgActionsUser: { alignSelf: "flex-end" },
   msgActionBtn: { flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 3, paddingHorizontal: 2 },
   msgActionText: { color: colors.muted, fontSize: 12 },
-  tooBigText: { flex: 1, color: colors.accent, fontSize: 12, lineHeight: 16 },
   // S7: Typo wie ChatGPT (OAITokens): 15/22 in beiden Rollen.
   userText: { color: colors.text, fontSize: 15, lineHeight: 22, fontFamily: uiFontFamily },
   // ChatGPT-Kopfzeile: Titel zentriert, keine Unterzeile, Aktionen als runde Icons.

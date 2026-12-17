@@ -4782,38 +4782,10 @@ export default function App() {
     });
   }
 
-  // Selbst-Diagnose: eine Blase, die die Höhengrenze reißt, wird EINMAL an den
-  // Server gemeldet (Log: /opt/kitty/logs/app-diag.log). Damit ist ohne Screenshot
-  // nachweisbar, WELCHE Nachricht den weißen Riesenblock erzeugt.
-  const diagSentRef = useRef<Set<string>>(new Set());
-  function reportTooBig(m: Msg, height: number) {
-    const chatId = activeChatId || "";
-    const key = `${chatId}:${m.id}`;
-    if (diagSentRef.current.has(key)) return;
-    diagSentRef.current.add(key);
-    const text = m.text || "";
-    const payload = {
-      chatId,
-      msgId: m.id,
-      role: m.role,
-      height: Math.round(height),
-      textLen: text.length,
-      lineCount: text.split("\n").length,
-      maxToken: Math.max(0, ...text.split(/\s+/).map((w) => w.length)),
-      activity: (m.activity || []).length,
-      permissions: (m.permissions || []).length,
-      dil: Array.isArray(m.dil) ? m.dil.length : 0,
-      images: (m.images || []).length,
-      head: text.slice(0, 160),
-    };
-    fetch(`${serverUrl.replace(/\/+$/, "")}/api/diag`, {
-      method: "POST",
-      headers: authHeaders(),
-      body: JSON.stringify(payload),
-    }).catch(() => {
-      // Diagnose darf die UI nie stören
-    });
-  }
+  // Selbst-Diagnose (bis S11): eine eingeklappte Riesen-Blase wurde einmalig als
+  // Messpunkt an POST /api/diag geschickt. Mit dem Einklappen (S12) entfaellt der
+  // Ausloeser: die Blase zeigt jetzt IMMER den Volltext, es gibt keine Kappung mehr
+  // zu diagnostizieren. /api/diag bleibt fuer die Perf-Messwerte (perf.ts) bestehen.
 
   function renderMessage({ item }: { item: Msg }) {
     const messages = activeChat?.messages || [];
@@ -4822,7 +4794,6 @@ export default function App() {
       <MessageBubble
         item={item}
         showActivity={uiSettings.showActivity}
-        chatId={activeChat?.id}
         isLast={isLast}
         isBusy={isThisChatBusy}
         onReply={setReplyingTo}
@@ -4834,7 +4805,6 @@ export default function App() {
         onFeedback={sendMessageFeedback}
         onBranch={() => { if (activeChat) void forkReadOnlyChat(activeChat); }}
         onDilAction={(t) => void send(t)}
-        onTooBig={reportTooBig}
         onPermission={(p, decision) => decidePermission(activeChat?.id || "", p.turnId, p.permissionId, decision)}
       />
     );

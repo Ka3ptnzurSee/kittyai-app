@@ -14,19 +14,16 @@ import { styles } from "../styles";
 import { Dil, DilBereich, DilRichText } from "../Dil";
 import { Markdown } from "../Markdown";
 import { SichererBlock } from "../SichererBlock";
-import { argSummary, breakLongLines, breakUnbreakable, toolMeta, shouldCollapseBubble, stripDilFences, normalizeBlankRuns, tooTall, BUBBLE_PREVIEW_PT, COLLAPSED_HINT, MAX_BUBBLE_PT, createOpenedRegistry, formatTurnDuration, sourceDomain, type PermissionRequest } from "../lib";
+import { argSummary, breakLongLines, breakUnbreakable, toolMeta, stripDilFences, normalizeBlankRuns, formatTurnDuration, sourceDomain, type PermissionRequest } from "../lib";
 import { haptic, ShimmerText } from "../components";
 import { useUiPrefs } from "./UiPrefs";
 import { SPEECH_LANG, cleanForSpeech } from "../voice";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 
 export type UiActivity = { id: string; tool: string; status: "running" | "ok" | "error"; args?: unknown; result?: string };
 export type UiMsg = { id: string; role: "user" | "assistant"; text: string; activity?: UiActivity[]; permissions?: PermissionRequest[]; images?: { uri: string }[]; attachments?: { kind: string; name: string; sizeKB?: number; url?: string; mime?: string }[]; replyTo?: { text: string }; error?: { type: string; retryable: boolean }; dil?: unknown[]; turnId?: string; incomplete?: boolean; /** Turn-Laufzeit aus dem done-Event (Sprint v04-rest). */ durationMs?: number; /** Quellen des done-Events (max. 8, nur http(s)). */ sources?: { url: string; title: string }[] };
 
 type Activity = UiActivity;
 type Msg = UiMsg;
-
-const openedRegistry = createOpenedRegistry(AsyncStorage);
 
 export function ToolCard({ a }: { a: Activity }) {
   const [expanded, setExpanded] = useState(false);
@@ -201,23 +198,15 @@ export function MessageImage({ uri }: { uri: string }) {
 
 /** Aufgeklappte Blasen (pro Chat + Message-ID) — überlebt App-Neustart. */
 
-
-/** 12345 -> "12.345" (Zeichenzahl im Kürzungs-Hinweis lesbar). */
-function fmtChars(n: number): string {
-  return String(Math.max(0, Math.round(Number(n) || 0))).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-}
-
 export function MessageBubble({
   item,
   showActivity = true,
-  chatId,
   isLast,
   isBusy,
   onReply,
   onRetry,
   onPermission,
   onDilAction,
-  onTooBig,
   onRegenerate,
   onEdit,
   onFeedback,
@@ -226,8 +215,6 @@ export function MessageBubble({
   item: Msg;
   /** Einstellung "Werkzeug-Schritte anzeigen" (Sprint S10); false = Karten aus. */
   showActivity?: boolean;
-  /** Nur für die Persistenz des Aufklapp-Zustands (pro Chat + Message-ID). */
-  chatId?: string;
   isLast: boolean;
   isBusy: boolean;
   onReply: (m: Msg) => void;
@@ -243,8 +230,6 @@ export function MessageBubble({
   onPermission?: (p: PermissionRequest, decision: "allow" | "deny") => void;
   /** Follow-up aus einem DIL-Widget (invokeDILCallbackWithResult) → als neuer Turn senden. */
   onDilAction?: (text: string) => void;
-  /** Blase hat die Höhengrenze überschritten → an den Server melden (Selbst-Diagnose). */
-  onTooBig?: (m: Msg, height: number) => void;
 }) {
   const isUser = item.role === "user";
   // Schriftgroesse (Einstellung fontSize) und Quellen-Schalter kommen aus den
@@ -254,33 +239,9 @@ export function MessageBubble({
   const userTextStyle = fontScale === 1
     ? styles.userText
     : [styles.userText, { fontSize: Math.round(15 * fontScale), lineHeight: Math.round(22 * fontScale) }];
-  // Höhen-Wächter: überschreitet die Blase die Höhengrenze, wird sie EINMAL
-  // eingeklappt (aufklappbar) und einmalig an den Server gemeldet — damit ein
-  // aufblähender Block NIE mehr den ganzen Verlauf unlesbar macht.
-  const rawHRef = useRef(0);
-  const [bigH, setBigH] = useState(0); // 0 = normal; > 0 = gemessene Riesenhöhe
-  const [forceOpen, setForceOpen] = useState(false);
-  // Eingeklappt wird erst oberhalb von MAX_INLINE_TEXT_CHARS (12 000 Z ≈ 250 Zeilen) bzw.
-  // wenn ein Datenblock das Höhen-Sicherheitsnetz sprengt. Darunter wird IMMER alles
-  // gerendert — vorher kappte der 6000-pt/1200-pt-Deckel auch normale lange Antworten.
-  const tooBig = !forceOpen && shouldCollapseBubble(item.text || "", bigH);
-  // Aufgeklappte Blasen überleben den App-Neustart (AsyncStorage, pro Chat+Message-ID).
-  useEffect(() => {
-    let alive = true;
-    openedRegistry
-      .load(chatId || "")
-      .then((ids) => {
-        if (alive && ids.includes(String(item.id || ""))) setForceOpen(true);
-      })
-      .catch(() => { /* Persistenz ist optional */ });
-    return () => { alive = false; };
-    // Nur beim ersten Render dieser Nachricht lesen (Streaming ersetzt das Objekt ständig).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatId, item.id]);
-  const openFull = () => {
-    setForceOpen(true);
-    openedRegistry.remember(chatId || "", String(item.id || "")).catch(() => {});
-  };
+  // Sprint S12: kein Einklappen mehr — die Blase zeigt IMMER den ganzen Text
+  // (auch 30k Zeichen). Der frühere Höhen-Wächter (tooBig/„Volle Antwort
+  // anzeigen") ist entfallen; er hat lange Antworten unlesbar geschnitten.
   const activity = !isUser ? item.activity || [] : [];
   // Kopieren/Teilen: iOS-Textauswahl ist bei uns nur absatzweise möglich, weil
   // Markdown jeden Absatz als eigenes <Text selectable> rendert — eine ganze
@@ -359,19 +320,8 @@ export function MessageBubble({
   return (
     <>
     <View
-      style={[styles.bubble, bubbleStyle, tooBig && { maxHeight: BUBBLE_PREVIEW_PT, overflow: "hidden" }]}
+      style={[styles.bubble, bubbleStyle]}
       {...panResponder.panHandlers}
-      onLayout={(e) => {
-        const h = e.nativeEvent.layout.height;
-        // Nur nach oben nachführen und nur EINMAL State setzen (sonst Layout-Loop
-        // bzw. Re-Render bei jedem Streaming-Delta).
-        if (!Number.isFinite(h) || h <= rawHRef.current) return;
-        rawHRef.current = h;
-        if (bigH === 0 && tooTall(h)) {
-          setBigH(h);
-          onTooBig?.(itemRef.current, h);
-        }
-      }}
     >
       {item.replyTo ? (
         <View style={styles.replyQuote}>
@@ -527,14 +477,6 @@ export function MessageBubble({
           </Pressable>
         ) : null}
       </View>
-    ) : null}
-    {tooBig ? (
-      <Pressable onPress={openFull} style={styles.tooBigRow} hitSlop={8} accessibilityRole="button" accessibilityLabel="Volle Antwort anzeigen">
-        <Ionicons name="chevron-down" size={14} color={colors.accent} />
-        <Text style={styles.tooBigText}>
-          {COLLAPSED_HINT} ({fmtChars((item.text || "").length)} Zeichen{bigH > 0 ? `, ${Math.round(bigH)} pt` : ""})
-        </Text>
-      </Pressable>
     ) : null}
     </>
   );
