@@ -36,6 +36,10 @@ export type TurnResult = {
   images?: { uri?: string }[];
   thinking?: string;
   incomplete?: boolean;
+  /** Turn-Laufzeit (Sprint v04-rest) — fehlt, wenn der Server sie nicht mitschickt. */
+  durationMs?: number;
+  /** Quellen des Turns (nur http(s), wird in der App nochmals gefiltert). */
+  sources?: { url?: string; title?: string }[];
 };
 
 export type FoldedTurn = {
@@ -52,6 +56,10 @@ export type FoldedTurn = {
   done: boolean;
   errorKind: string | null;
   errorText: string | null;
+  /** Turn-Laufzeit aus dem done-Snapshot (undefined = Server liefert sie nicht). */
+  durationMs: number | undefined;
+  /** Quellen aus dem done-Snapshot. */
+  sources: { url?: string; title?: string }[] | undefined;
 };
 
 const EMPTY: FoldedTurn = {
@@ -66,6 +74,8 @@ const EMPTY: FoldedTurn = {
   done: false,
   errorKind: null,
   errorText: null,
+  durationMs: undefined,
+  sources: undefined,
 };
 
 /**
@@ -131,6 +141,9 @@ export function foldTurnEvents(events: TurnEvent[] | null | undefined, since = 0
       if (Array.isArray(r.dil)) out.dil = r.dil;
       if (Array.isArray(r.images)) out.images = r.images;
       if (typeof r.thinking === "string" && r.thinking.trim()) out.thinking = r.thinking;
+      const dauer = Number(r.durationMs);
+      out.durationMs = Number.isFinite(dauer) && dauer > 0 ? dauer : undefined;
+      if (Array.isArray(r.sources)) out.sources = r.sources;
       out.status = "";
     } else if (t === "error") {
       const o = d as { kind?: string } | string | undefined;

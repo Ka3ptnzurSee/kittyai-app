@@ -54,8 +54,9 @@ test("S7: leere Zustaende wie ChatGPT (Begruessung + Vorschlaege in der Liste)",
 test("S7: Chatzeile haelt Quelle + relative Zeit und 2 Titelzeilen", () => {
   // USER.md: Titel 2 Zeilen (ellipsize tail), Metazeile Quelle + relative Zeit darunter.
   assert.match(appSrc, /numberOfLines=\{2\} ellipsizeMode="tail">\s*\{item\.title \|\| "Chat"\}/);
-  // Zeit nur bei gueltigem updatedAt (sonst stuende "01.01.70" in der Zeile).
-  assert.match(appSrc, /\$\{srcText \|\| "App"\}\$\{item\.updatedAt > 0 \? ` · \$\{relativeTime\(item\.updatedAt\)\}`/);
+  // Zeit nur bei gueltigem updatedAt (sonst stuende "01.01.70" in der Zeile) und nur,
+  // wenn die Einstellung showTimestamps sie erlaubt (Sprint v04-rest).
+  assert.match(appSrc, /\$\{srcText \|\| "App"\}\$\{uiSettings\.showTimestamps && item\.updatedAt > 0 \? ` · \$\{relativeTime\(item\.updatedAt\)\}`/);
 });
 
 test("S9: entfaellte Styles sind wirklich weg", () => {

@@ -173,7 +173,18 @@ test("offener Fence: endgueltiger Grund zeigt sofort Fehler, sonst stiller Platz
 });
 
 test("Paritaet App <-> Server: gleiche Entscheidung auf Korpus und Grenzfaellen", () => {
-  const srv = createRequire(import.meta.url)("../../server/dil-validate.cjs") as {
+  // In einem Agenten-Worktree (/opt/kitty/app/.worktrees/<name>) zeigt "../../server"
+  // nicht auf /opt/kitty/server, sondern auf /.worktrees/server — der Paritaets-Test
+  // brach dort mit MODULE_NOT_FOUND ab (gemessen 17.12.2026, unveraenderter Code).
+  // Deshalb zuerst der normale Pfad, dann der Hauptbaum.
+  const req = createRequire(import.meta.url);
+  let pfad = "../../server/dil-validate.cjs";
+  try {
+    req.resolve(pfad);
+  } catch {
+    pfad = new URL("../../../../server/dil-validate.cjs", import.meta.url).pathname;
+  }
+  const srv = req(pfad) as {
     dilReparieren: (r: unknown) => { ok: boolean; repariert: boolean; grund?: string };
   };
   const faelle = [
