@@ -49,7 +49,7 @@ import LoginScreen from "./LoginScreen";
 import { preloadFonts } from "./fonts";
 import { perfAdd, perfEnd, perfStart, takePerfSamples, moduleStartedAt } from "./perf";
 import { ScrollPilot } from "./scrollPilot";
-import { Utf8Decoder, SseParser, argSummary, breakLongLines, breakUnbreakable, relativeTime, uid, presetCron, toolMeta, applyPermission, classifyError, isRetryable, deriveTitle, setImageBaseUrl, tooTall, normalizeBlankRuns, compactChatsForStorage, preferServerAttachments, shouldResumeLive, mergeServerTail, longestTurnText, turnTextOfLastTurn, collapseTurnBubbles, INCOMPLETE_TURN_HINT, TURN_SEGMENT_SEP, sanitizeLoadedMessages, stripErrorFlags, filterChatsBySource, chatSourceCounts, modelSections, modelSheetMaxHeight, type ModelOption, MAX_BUBBLE_PT, BUBBLE_PREVIEW_PT, COLLAPSED_HINT, shouldCollapseBubble, healTruncatedMessages, createOpenedRegistry, isRestartErrorKind, isRestartErrorText, RESTART_RELOAD_DELAYS_MS, type ChatSourceFilter, type CronPreset, type PermissionRequest, mergeServerChats, naechsteRemoteListe, remoteCachePayload, saubererChatTitel, saubereVorschau, saubererServerKey, istBreitLayout, splitListenBreite, type SyncChatLike, defaultSettings, normalizeSettings, overlayLocalSettings, settingsServerKeys, normalizeSources, fontScaleFor, keepUserTurnsBefore, type KittySettings } from "./lib";
+import { Utf8Decoder, SseParser, argSummary, breakLongLines, relativeTime, uid, presetCron, toolMeta, applyPermission, classifyError, isRetryable, deriveTitle, setImageBaseUrl, tooTall, normalizeBlankRuns, compactChatsForStorage, preferServerAttachments, shouldResumeLive, mergeServerTail, longestTurnText, turnTextOfLastTurn, collapseTurnBubbles, INCOMPLETE_TURN_HINT, TURN_SEGMENT_SEP, sanitizeLoadedMessages, stripErrorFlags, filterChatsBySource, chatSourceCounts, modelSections, modelSheetMaxHeight, type ModelOption, MAX_BUBBLE_PT, BUBBLE_PREVIEW_PT, COLLAPSED_HINT, shouldCollapseBubble, healTruncatedMessages, createOpenedRegistry, isRestartErrorKind, isRestartErrorText, RESTART_RELOAD_DELAYS_MS, type ChatSourceFilter, type CronPreset, type PermissionRequest, mergeServerChats, naechsteRemoteListe, remoteCachePayload, saubererChatTitel, saubereVorschau, saubererServerKey, istBreitLayout, splitListenBreite, type SyncChatLike, defaultSettings, normalizeSettings, overlayLocalSettings, settingsServerKeys, normalizeSources, fontScaleFor, keepUserTurnsBefore, type KittySettings } from "./lib";
 import { Dil, DilBereich, DilRichText } from "./Dil";
 import { SichererBlock } from "./SichererBlock";
 import { aiFontFamily, colors, monoFontFamily, oaicolors, uiFontFamily } from "./theme";
@@ -2039,8 +2039,8 @@ export default function App() {
   }
 
   // --- Login-Screen (Remote-Browser) ---------------------------------------
-  // Plattformname aus dem Doctor -> Backend-Id des Login-Browsers. Muss zur
-  // Liste in login-browser.sh passen (serverseitig dieselbe Allowlist).
+  // Steuernde Login-Aufrufe muessen das Session-Ticket mitschicken: der Server
+  // prueft Ticket + gleichen Client, damit niemand Fremdes in den Login-Browser tippt.
   function loginHeaders(): Record<string, string> {
     const t = loginSessionState && loginSessionState.ticket;
     return { "Content-Type": "application/json", ...authHeaders(), ...(t ? { "X-Login-Ticket": t } : {}) };

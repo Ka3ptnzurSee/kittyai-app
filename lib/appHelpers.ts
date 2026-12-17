@@ -91,7 +91,9 @@ export function fmtUsd(n: number | undefined | null): string {
   return s.replace(".", ",") + " $";
 }
 
-/** Login-Backend-Schluessel fuer den Remote-Browser (leer = kein Login noetig). */
+// Plattformname aus dem Doctor -> Backend-Id des Login-Browsers. Muss zur
+// Liste in login-browser.sh passen (serverseitig dieselbe Allowlist).
+// Leerer Rueckgabewert = fuer diese Plattform gibt es keinen Login-Browser.
 export function loginBackendFor(name: string): string {
   const n = name.toLowerCase().replace(/[^a-z]/g, "");
   const map: Record<string, string> = {
