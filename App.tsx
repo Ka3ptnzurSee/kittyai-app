@@ -58,7 +58,7 @@ import { detectBase, resolveImageList, resolveAttachments, isEmptyAi, secureGetW
 // Sprint S8 Runde 3: Chat-Menue, Umbenennen und Ordner-Dialoge als eigene Komponenten
 // (ui/ChatModals.tsx) — der Zustand bleibt hier, dort ist nur die Verdrahtung.
 import { ChatModals, type ChatFolderModal } from "./ui/ChatModals";
-import { PluginsTabView } from "./ui/PluginsTabView";
+import { PluginsTabView, type PluginsTabKey } from "./ui/PluginsTabView";
 import { ChatScreen } from "./ui/ChatScreen";
 import { ChatsTab } from "./ui/ChatsTab";
 // Shell-Sheets (Einstellungen, "…"-Menue, Modellwahl) und Anmelde-Overlays
@@ -233,7 +233,7 @@ export default function App() {
   const [renameChatId, setRenameChatId] = useState<string | null>(null);
   const [renameInput, setRenameInput] = useState("");
   // Plugins
-  const [pluginsTab, setPluginsTab] = useState<"connectors" | "skills" | "agents" | "workflows" | "tasks">("connectors");
+  const [pluginsTab, setPluginsTab] = useState<PluginsTabKey>("connectors");
   const [meta, setMeta] = useState<{ connectors: Connector[]; skills: SkillMeta[]; agents: AgentMeta[]; workflows: WorkflowMeta[]; platforms: ConnectedPlatform[] }>({ connectors: [], skills: [], agents: [], workflows: [], platforms: [] });
   const [connectorsList, setConnectorsList] = useState<Connector[]>([]);
   // Login-Screen: der Login-Browser laeuft auf dem Server, die App zeigt ihn per
