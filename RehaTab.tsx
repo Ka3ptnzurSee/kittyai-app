@@ -341,7 +341,23 @@ function WellnessTile({ tile }: { tile: any }) {
       accessibilityLabel={`${tile.label}: ${tile.wert || "kein Wert"}`}
     >
       <Text style={styles.tileLabel}>{tile.label}</Text>
-      <Text style={[styles.tileValue, { color: tile.wert ? colors.text : colors.muted }]}>{tile.wert || "–"}</Text>
+      <View style={styles.deltaRow}>
+        <Text style={[styles.tileValue, { color: tile.wert ? colors.text : colors.muted }]}>
+          {tile.jetzt != null ? String(tile.jetzt) : tile.wert || "–"}
+        </Text>
+        {tile.jetzt != null && tile.wert ? <Text style={styles.tileSub}>· Tag max {tile.wert}</Text> : null}
+      </View>
+      {tile.badge ? (
+        <Text style={styles.tileSub}>
+          Score {tile.badge.score ?? "–"} · Ø 14 Nächte {tile.badge.average ?? "–"}
+          {tile.badge.naechte ? ` (${tile.badge.naechte} N.)` : ""}
+        </Text>
+      ) : null}
+      {tile.hrv_status || tile.hrv_woche != null ? (
+        <Text style={styles.tileSub}>
+          {tile.hrv_status || ""}{tile.hrv_woche != null ? ` · Woche Ø ${Math.round(Number(tile.hrv_woche))} ms` : ""}
+        </Text>
+      ) : null}
       {tile.delta ? (
         <View style={styles.deltaRow}>
           <Ionicons name={arrow} size={12} color={tone} />
@@ -367,7 +383,11 @@ function WellnessTile({ tile }: { tile: any }) {
 }
 
 function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  // Lokales Datum (Europe/Berlin), nicht toISOString(): das ist UTC und liegt
+  // zwischen 00:00 und 01:00 einen Tag zurueck.
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
 /** Sync-Karte: letzter Lauf, nächster Termin, Automatik - Knopf nur für Sonderfälle. */
@@ -495,6 +515,15 @@ function HeuteView({ data, onCheckin, onFunktion, onEintrag, busy }: {
 
   const heute = r.heute || {};
   const funktion = s.funktion || {};
+  // Juengster Readiness-Wert aus dem Verlauf (auch wenn heute keiner vorliegt).
+  const letzteReadiness: { wert: number; tag: string } | null = (() => {
+    const reihe: any[] = (data.history || {}).wellness || [];
+    for (let i = reihe.length - 1; i >= 0; i--) {
+      const w = reihe[i]?.readiness;
+      if (w != null && isFinite(Number(w))) return { wert: Number(w), tag: String(reihe[i].day || "") };
+    }
+    return null;
+  })();
 
   return (
     <View style={styles.scroll}>
@@ -549,37 +578,45 @@ function HeuteView({ data, onCheckin, onFunktion, onEintrag, busy }: {
         </Section>
       ) : sync.last_ok_age_h != null ? (
         <Section title="Wellness (Garmin)">
-          <Text style={styles.hint}>
-            Noch keine Wellness-Werte. Letzter Sync vor {nf(sync.last_ok_age_h, 1)} h — Sync läuft automatisch.
+          <Text style={styles.hintWarn}>
+            {sync.letzte_daten
+              ? `Keine Werte der letzten 3 Tage. Letzte Garmin-Werte vom ${dayShort(sync.letzte_daten)}${sync.daten_alter_h != null ? ` (vor ${nf(sync.daten_alter_h, 0)} h)` : ""} – die Uhr hat seither nichts hochgeladen.`
+              : "Noch keine Garmin-Werte vorhanden."}
+            {sync.last_ok_age_h != null ? ` Sync selbst lief vor ${nf(sync.last_ok_age_h, 1)} h.` : ""}
           </Text>
         </Section>
       ) : null}
 
       <TrainingKontext eintraege={(data as any).training || []} />
 
-      {/* Kennzahlen: nur was nicht schon in den Wellness-Kacheln steht */}
-      <Section title="Belastung & Symmetrie">
+      {/* Kennzahlen: nur was nicht schon in den Wellness-Kacheln steht.
+          OP-Tag steht in der Ampel, Check-in im Formular darunter, LSI in der
+          Liste (erste Zeile = schlechtester Wert) - nicht doppelt zeigen. */}
+      <Section title="Belastung & Kraft">
         <View style={styles.tileGrid}>
-          <Tile label="Readiness" value={nf(s.readiness)} sub={s.readiness_level || undefined} />
+          <Tile
+            label="Readiness"
+            value={letzteReadiness ? String(letzteReadiness.wert) : nf(s.readiness)}
+            sub={
+              letzteReadiness
+                ? letzteReadiness.tag === String(s.today)
+                  ? s.readiness_level || "heute"
+                  : `vom ${dayShort(letzteReadiness.tag)}`
+                : s.readiness_level || undefined
+            }
+            tone={letzteReadiness && letzteReadiness.tag !== String(s.today) ? colors.warning : undefined}
+          />
           <Tile
             label="ACWR"
             value={s.acwr != null ? Number(s.acwr).toFixed(2) : "–"}
             tone={s.acwr != null && Number(s.acwr) > 1.3 ? colors.warning : undefined}
             sub={
               s.chronic != null && Number(s.chronic) < 15
-                ? `akut ${nf(s.acute, 0)} / chron ${nf(s.chronic, 0)} · zu wenig Historie`
+                ? `akut ${nf(s.acute, 0)} / chron ${nf(s.chronic, 0)} · noch nicht belastbar`
                 : `akut ${nf(s.acute, 0)} / chron ${nf(s.chronic, 0)}`
             }
           />
-          <Tile
-            label="LSI (schlechtester)"
-            value={fmtPct(r.worst_lsi ?? (typeof s.lsi === "number" ? s.lsi : null))}
-            tone={r.worst_lsi != null && Number(r.worst_lsi) < 90 ? colors.warning : undefined}
-            sub="Symmetrie, Ziel 95 %"
-          />
           <Tile label="Kraft" value={s.strength_week != null ? String(s.strength_week) : "–"} sub={s.last_strength ? `zuletzt ${dayShort(s.last_strength)}` : undefined} />
-          <Tile label="OP-Tag" value={s.op_day != null ? String(s.op_day) : "–"} sub="Tage" />
-          <Tile label="Check-in" value={s.has_checkin ? "✓" : "offen"} sub={s.has_checkin ? "heute eingetragen" : "heute noch nicht"} />
         </View>
       </Section>
 
@@ -798,7 +835,7 @@ function TrainingKontext({ eintraege }: { eintraege: any[] }) {
     );
   };
   return (
-    <Section title="Tagesform je Einheit · Tippen zeigt Details">
+    <Section title="Tagesform & Reaktion je Einheit · Tippen zeigt Details">
       {eintraege.slice(0, 8).map((t) => {
         const e = (t.einheiten || [])[0] || {};
         const f = t.form || {};
@@ -1172,7 +1209,6 @@ function StatistikView({ data }: { data: ComebackData }) {
   const wochen: any[] = stat.wochen || [];
   const kennzahlen: any[] = stat.kennzahlen || [];
   const verteilung: any[] = (stat.verteilung || []).filter((v: any) => v.anzahl > 0);
-  const wellness: any[] = (data.history || {}).wellness || [];
   const kraftKarte = kennzahlen.find((k: any) => k.key === "kraft");
   const erholung = kennzahlen.filter((k: any) => ["schlaf", "hrv", "rhr", "readiness", "stress"].includes(k.key));
   const training = kennzahlen.filter((k: any) => !["schlaf", "hrv", "rhr", "readiness", "stress"].includes(k.key));
@@ -1218,22 +1254,6 @@ function StatistikView({ data }: { data: ComebackData }) {
 
       </Section>
 
-      {wellness.length ? (
-        <Section title="HRV und Ruhepuls im Verlauf">
-          <Text style={styles.hint}>30 Tage, letzter Wert rechts. HRV fällt, Ruhepuls steigt = Erholung fehlt.</Text>
-          <LineChart
-            unit=" ms"
-            labels={wellness.map((d) => dayShort(d.day))}
-            series={[{ name: "HRV", color: colors.accent, values: wellness.map((d) => d.hrv) }]}
-          />
-          <LineChart
-            unit=" bpm"
-            labels={wellness.map((d) => dayShort(d.day))}
-            series={[{ name: "Ruhepuls", color: colors.warning, values: wellness.map((d) => d.rhr) }]}
-          />
-        </Section>
-      ) : null}
-
       {wochen.length ? (
         <Section title="Wochenvergleich · Volumen, Einheiten, Minuten">
           <Text style={styles.hint}>
@@ -1276,6 +1296,22 @@ function VerlaufView({ data }: { data: ComebackData }) {
               { name: "akut", color: colors.warning, values: load.map((d) => d.acute) },
               { name: "chronisch", color: colors.accent, values: load.map((d) => d.chronic) },
             ]}
+          />
+        </Section>
+      ) : null}
+
+      {wellness.length ? (
+        <Section title="HRV & Ruhepuls (30 Tage)">
+          <Text style={styles.hint}>Letzter Wert rechts. HRV fällt, Ruhepuls steigt = Erholung fehlt.</Text>
+          <LineChart
+            unit=" ms"
+            labels={wellness.map((d) => dayShort(d.day))}
+            series={[{ name: "HRV", color: colors.accent, values: wellness.map((d) => d.hrv) }]}
+          />
+          <LineChart
+            unit=" bpm"
+            labels={wellness.map((d) => dayShort(d.day))}
+            series={[{ name: "Ruhepuls", color: colors.warning, values: wellness.map((d) => d.rhr) }]}
           />
         </Section>
       ) : null}
@@ -1785,10 +1821,15 @@ export function RehaTab({
   // Sync-Zustand in der Kopfzeile: Alter der Daten / laeuft gerade / Fehler.
   const sync = data?.sync || {};
   const syncAge = sync.last_ok_age_h;
+  const datenAlter = sync.daten_alter_h;
+  // Warnen, wenn die WERTE alt sind - nicht nur wenn der Sync-Job alt ist.
+  const datenAlt = datenAlter != null && datenAlter >= 48;
   const syncTone = sync.running
     ? colors.warning
     : sync.failed_message
     ? colors.danger
+    : datenAlt
+    ? colors.warning
     : syncAge != null && syncAge < (sync.stale_h || 6)
     ? colors.success
     : colors.warning;
@@ -1797,6 +1838,11 @@ export function RehaTab({
     : syncAge == null
     ? "noch kein Sync"
     : `Sync vor ${syncAge < 1 ? "wenigen Minuten" : nf(syncAge, 1) + " h"}`;
+  const datenText = !sync.letzte_daten
+    ? ""
+    : datenAlt
+    ? ` · Werte vom ${dayShort(sync.letzte_daten)} (${nf(datenAlter, 0)} h alt)`
+    : ` · Werte vom ${dayShort(sync.letzte_daten)}`;
 
   return (
     <View style={styles.root}>
@@ -1805,7 +1851,9 @@ export function RehaTab({
           <Text style={styles.title}>Reha · rechtes Knie</Text>
           <View style={styles.syncBarRow}>
             <View style={[styles.syncDot, { backgroundColor: syncTone }]} />
-            <Text style={styles.syncBarText}>{syncText}</Text>
+            <Text style={[styles.syncBarText, datenAlt ? { color: colors.warning, fontWeight: "600" } : null]}>
+              {syncText}{datenText}
+            </Text>
             {sync.next_run ? <Text style={styles.syncBarText}> · nächster {sync.next_run}</Text> : null}
           </View>
         </View>
