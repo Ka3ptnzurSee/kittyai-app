@@ -49,7 +49,7 @@ test("deriveTitle: kurzer Titel bleibt unverändert", () => {
 
 test("deriveTitle: langer Titel wird an Wortgrenze gekürzt + Ellipse", () => {
   const title = deriveTitle("Das ist ein sehr langer Titel der gekürzt werden muss");
-  assert.ok(title.length <= 23, `Titel zu lang: ${title}`);
+  assert.ok(title.length <= 49, `Titel zu lang: ${title}`);
   assert.ok(title.endsWith("…"), `keine Ellipse: ${title}`);
 });
 
@@ -74,6 +74,6 @@ test("classifyError: Priorität — rate limit gewinnt vor quota", () => {
 test("deriveTitle: einzelnes überlanges Wort wird hart geschnitten", () => {
   const long = "A".repeat(50);
   const title = deriveTitle(long);
-  assert.ok(title.length <= 23, `zu lang: ${title}`);
+  assert.ok(title.length <= 49, `zu lang: ${title}`);
   assert.ok(title.endsWith("…"), `keine Ellipse: ${title}`);
 });

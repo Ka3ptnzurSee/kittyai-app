@@ -29,7 +29,7 @@ import { setAudioModeAsync, useAudioPlayer } from "expo-audio";
 import VoiceMode from "./VoiceMode";
 import { openTokenGate, setGateToken } from "./tokenGate";
 import { CHAT_WINDOW_INIT, CHAT_WINDOW_MAX, CHAT_WINDOW_STEP, chatWindowHidden, chatWindowSlice, mirrorOffset, nextAutoWindow, nextManualWindow, shouldAutoLoadOlder } from "./lib";
-import { SPEECH_LANG, SPEECH_RESTART_MS, speechErrorText, voiceHooks } from "./voice";
+import { SPEECH_LANG, SPEECH_RESTART_MS, cleanForSpeech, speechErrorText, voiceHooks } from "./voice";
 import { turnLabel } from "./lib/elapsed";
 import { pollTurn } from "./resume";
 // Sprint S6: Entscheidung "Turn eines anderen Geraets anhaengen" (testbar in lib.ts).
@@ -39,7 +39,7 @@ import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-spe
 import * as Notifications from "expo-notifications";
 import * as Updates from "expo-updates";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import * as SecureStore from "expo-secure-store";
+import * as SecureStore from "./secureCompat";
 import * as AppleAuthentication from "expo-apple-authentication";
 import * as Clipboard from "expo-clipboard";
 import { secureGet, secureSet, SecureStoreError } from "./secureStore";
@@ -58,6 +58,9 @@ import { aiFontFamily, colors, monoFontFamily, oaicolors, uiFontFamily } from ".
 import { haptic, CharacterCounter, Pressable, PullToRefresh, RotatingShimmerText, SearchField, ShimmerText, TabsHeader } from "./components";
 import { buildIndex, matchingChatIds } from "./searchIndex";
 import { RehaTab } from "./RehaTab";
+import { ActivityList, AttachThumb, MessageBubble, MessageImage, PermissionCard, StreamingCursor, ToolCard } from "./ui/MessageBubble";
+import { styles } from "./styles";
+import { SettingsSheet } from "./ui/SettingsSheet";
 import { installGlobalErrorHandlers } from "./crashHandler";
 
 type Activity = { id: string; tool: string; status: "running" | "ok" | "error"; args?: unknown; result?: string };
@@ -86,6 +89,10 @@ type Chat = {
   /** Lokal wurde nur ein Teil des Verlaufs gespeichert (Auto-Compact). Der Rest wird
    *  beim Öffnen per /api/session/<id> nachgeladen — der Chat bleibt in der Liste. */
   bodyCompacted?: boolean;
+  /** Marken (Server: data/chat-marks.json): angeheftet, Stern, Archiv. */
+  pinned?: boolean;
+  starred?: boolean;
+  archived?: boolean;
 };
 type Folder = { id: string; name: string; description: string; parentId: string | null; order: number };
 type Connector = { id: string; name: string; agent: string; description: string; createdAt?: string; enabled?: boolean; command?: string; status?: "ok" | "error" | "timeout" | "unknown" | "disabled"; detail?: string; tools?: number; server?: string; checkedAt?: number };
@@ -319,407 +326,6 @@ Notifications.setNotificationHandler({
 
 // Claude-Stil „Tool-Berechtigungskarte“: zeigt pro Werkzeug Icon + deutschen
 // Namen + Status und klappt das Ergebnis bei Tipp auf.
-function ToolCard({ a }: { a: Activity }) {
-  const [expanded, setExpanded] = useState(false);
-  const meta = toolMeta(a.tool);
-  const statusColor = a.status === "running" ? colors.accent : a.status === "ok" ? colors.success : colors.danger;
-  const args = argSummary(a.args);
-  return (
-    <View style={[styles.toolCard, a.status === "error" && styles.toolCardErr]}>
-      <View style={styles.toolCardHeader}>
-        <Text style={styles.toolCardIcon}>{meta.icon}</Text>
-        <Text style={styles.toolCardLabel} numberOfLines={1}>
-          {breakUnbreakable(meta.label)}
-        </Text>
-        <View style={[styles.toolDot, { backgroundColor: statusColor }]} />
-      </View>
-      {args ? (
-        <Text style={styles.toolCardArgs} numberOfLines={1}>
-          {breakLongLines(args)}
-        </Text>
-      ) : null}
-      {a.result ? (
-        <Text
-          style={styles.activityResult}
-          numberOfLines={expanded ? undefined : 2}
-          onPress={() => setExpanded((v) => !v)}
-        >
-          {breakLongLines(a.result)}
-        </Text>
-      ) : null}
-    </View>
-  );
-}
-
-// Werkzeug-Aktivität standardmäßig EINGEKLAPPT (nur „X Werkzeuge“-Zeile).
-// Verhindert große weiße Blöcke, wenn die Antwort nur aus Tool-Aufrufen besteht.
-function ActivityList({ activity }: { activity: Activity[] }) {
-  const [open, setOpen] = useState(false);
-  const hasError = activity.some((a) => a.status === "error");
-  return (
-    <View style={styles.activityWrap}>
-      <Pressable onPress={() => setOpen((o) => !o)} style={styles.activityToggle} accessibilityRole="button" accessibilityLabel={open ? "Werkzeug-Aktivität ausblenden" : "Werkzeug-Aktivität anzeigen"}>
-        <Text style={[styles.activitySummary, hasError && { color: colors.danger }]}>
-          {hasError ? "⚠ " : ""}{open ? "▴" : "▾"} {activity.length} Werkzeug{activity.length === 1 ? "" : "e"} {open ? "" : "· versteckt"}
-        </Text>
-      </Pressable>
-      {open ? activity.map((a) => <ToolCard key={a.id} a={a} />) : null}
-    </View>
-  );
-}
-
-// Freigabe-Karte: erscheint unter einer laufenden Assistant-Message, wenn ein
-// Tool-Aufruf auf die Zustimmung des Nutzers wartet (Claude-iOS-Gefühl).
-function PermissionCard({ p, onDecision }: { p: PermissionRequest; onDecision?: (p: PermissionRequest, decision: "allow" | "deny") => void }) {
-  const [busy, setBusy] = useState(false);
-  const pending = p.status === "pending";
-  const statusLabel = p.status === "allowed" ? "erlaubt" : p.status === "denied" ? "verweigert" : "warte auf Freigabe …";
-  const decide = async (decision: "allow" | "deny") => {
-    if (!onDecision || busy) return;
-    haptic(decision === "allow" ? "success" : "warning");
-    setBusy(true);
-    try {
-      await onDecision(p, decision);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <View style={styles.permissionCard}>
-      <View style={styles.permissionHeader}>
-        <Ionicons name="key-outline" size={16} color={colors.accent} />
-        <Text style={styles.permissionTitle} numberOfLines={2}>
-          {breakUnbreakable(p.title || `Claude möchte ${p.tool} ausführen`)}
-        </Text>
-      </View>
-      {p.description ? (
-        <Text style={styles.permissionDesc} numberOfLines={3}>
-          {breakLongLines(p.description)}
-        </Text>
-      ) : null}
-      {pending ? (
-        <View style={styles.permissionActions}>
-          <Pressable onPress={() => decide("allow")} disabled={busy} accessibilityLabel="Werkzeug erlauben" style={[styles.permissionBtn, styles.permissionAllow, busy && styles.permissionBtnDisabled]}>
-            <Ionicons name="checkmark-circle-outline" size={16} color="#fff" />
-            <Text style={styles.permissionBtnText}>Erlauben</Text>
-          </Pressable>
-          <Pressable onPress={() => decide("deny")} disabled={busy} accessibilityLabel="Werkzeug verweigern" style={[styles.permissionBtn, styles.permissionDeny, busy && styles.permissionBtnDisabled]}>
-            <Ionicons name="close-circle-outline" size={16} color="#fff" />
-            <Text style={styles.permissionBtnText}>Verweigern</Text>
-          </Pressable>
-        </View>
-      ) : (
-        <Text style={styles.permissionStatus}>{statusLabel}</Text>
-      )}
-    </View>
-  );
-}
-
-// Blinkender Cursor am Ende einer laufenden Antwort — zeigt live, dass noch gestreamt wird
-// (verhindert das Gefühl eines „weißen Blocks“, während pi denkt/arbeitet).
-function StreamingCursor() {
-  const opacity = useRef(new Animated.Value(0.3)).current;
-  useEffect(() => {
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(opacity, { toValue: 1, duration: 450, useNativeDriver: true }),
-        Animated.timing(opacity, { toValue: 0.15, duration: 450, useNativeDriver: true }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [opacity]);
-  return (
-    <Animated.Text style={{ opacity, color: colors.accent, fontSize: 17, lineHeight: 22, fontWeight: "600" }}>
-      ▍
-    </Animated.Text>
-  );
-}
-
-// ```dil```-Fences () werden in ./lib entfernt (stripDilFences) — dort testbar.
-
-// Bild in einer Nachricht: lädt es nicht (toter /generated-Link, gelöschte Datei),
-// bleibt KEIN 260pt hoher leerer Kasten stehen (das war ein „weißer Block"),
-// sondern nur eine schmale Hinweiszeile.
-/**
- * Kleine Vorschau eines gesendeten Bildes (26.11.2026: Bilder standen im Chat nur als
- * Text-Chip „Bild 1.jpg · 2512 KB" oder als 260 pt hoher Block — Per will eine kleine
- * Vorschau). Antippen öffnet das Bild im Vollbild.
- */
-function AttachThumb({ uri, label }: { uri: string; label?: string }) {
-  const [open, setOpen] = useState(false);
-  const [failed, setFailed] = useState(false);
-  if (!uri || failed) {
-    return (
-      <View style={styles.imgFailedRow}>
-        <Ionicons name="image-outline" size={14} color={colors.muted} />
-        <Text style={styles.imgFailedText}>Vorschau nicht verfügbar</Text>
-      </View>
-    );
-  }
-  return (
-    <>
-      <Pressable onPress={() => setOpen(true)} accessibilityRole="button" accessibilityLabel={label || "Bild in Vollbild öffnen"}>
-        <Image source={{ uri }} style={styles.attThumb} resizeMode="cover" onError={() => setFailed(true)} />
-      </Pressable>
-      {open ? (
-        <Modal visible transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-          <Pressable style={styles.imgViewer} onPress={() => setOpen(false)} accessibilityLabel="Bild schließen">
-            <Image source={{ uri }} style={styles.imgViewerImg} resizeMode="contain" />
-            <Text style={styles.imgViewerHint}>Tippen zum Schließen</Text>
-          </Pressable>
-        </Modal>
-      ) : null}
-    </>
-  );
-}
-
-function MessageImage({ uri }: { uri: string }) {
-  const [failed, setFailed] = useState(false);
-  if (!uri || failed) {
-    return (
-      <View style={styles.imgFailedRow}>
-        <Ionicons name="image-outline" size={14} color={colors.muted} />
-        <Text style={styles.imgFailedText}>Bild nicht verfügbar</Text>
-      </View>
-    );
-  }
-  return <Image source={{ uri }} style={styles.msgImage} resizeMode="cover" onError={() => setFailed(true)} />;
-}
-
-/** Aufgeklappte Blasen (pro Chat + Message-ID) — überlebt App-Neustart. */
-const openedRegistry = createOpenedRegistry(AsyncStorage);
-
-/** 12345 -> "12.345" (Zeichenzahl im Kürzungs-Hinweis lesbar). */
-function fmtChars(n: number): string {
-  return String(Math.max(0, Math.round(Number(n) || 0))).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-}
-
-function MessageBubble({
-  item,
-  chatId,
-  isLast,
-  isBusy,
-  onReply,
-  onRetry,
-  onPermission,
-  onDilAction,
-  onTooBig,
-}: {
-  item: Msg;
-  /** Nur für die Persistenz des Aufklapp-Zustands (pro Chat + Message-ID). */
-  chatId?: string;
-  isLast: boolean;
-  isBusy: boolean;
-  onReply: (m: Msg) => void;
-  onRetry?: (m: Msg) => void;
-  onPermission?: (p: PermissionRequest, decision: "allow" | "deny") => void;
-  /** Follow-up aus einem DIL-Widget (invokeDILCallbackWithResult) → als neuer Turn senden. */
-  onDilAction?: (text: string) => void;
-  /** Blase hat die Höhengrenze überschritten → an den Server melden (Selbst-Diagnose). */
-  onTooBig?: (m: Msg, height: number) => void;
-}) {
-  const isUser = item.role === "user";
-  // Höhen-Wächter: überschreitet die Blase die Höhengrenze, wird sie EINMAL
-  // eingeklappt (aufklappbar) und einmalig an den Server gemeldet — damit ein
-  // aufblähender Block NIE mehr den ganzen Verlauf unlesbar macht.
-  const rawHRef = useRef(0);
-  const [bigH, setBigH] = useState(0); // 0 = normal; > 0 = gemessene Riesenhöhe
-  const [forceOpen, setForceOpen] = useState(false);
-  // Eingeklappt wird erst oberhalb von MAX_INLINE_TEXT_CHARS (12 000 Z ≈ 250 Zeilen) bzw.
-  // wenn ein Datenblock das Höhen-Sicherheitsnetz sprengt. Darunter wird IMMER alles
-  // gerendert — vorher kappte der 6000-pt/1200-pt-Deckel auch normale lange Antworten.
-  const tooBig = !forceOpen && shouldCollapseBubble(item.text || "", bigH);
-  // Aufgeklappte Blasen überleben den App-Neustart (AsyncStorage, pro Chat+Message-ID).
-  useEffect(() => {
-    let alive = true;
-    openedRegistry
-      .load(chatId || "")
-      .then((ids) => {
-        if (alive && ids.includes(String(item.id || ""))) setForceOpen(true);
-      })
-      .catch(() => { /* Persistenz ist optional */ });
-    return () => { alive = false; };
-    // Nur beim ersten Render dieser Nachricht lesen (Streaming ersetzt das Objekt ständig).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatId, item.id]);
-  const openFull = () => {
-    setForceOpen(true);
-    openedRegistry.remember(chatId || "", String(item.id || "")).catch(() => {});
-  };
-  const activity = !isUser ? item.activity || [] : [];
-  // Kopieren/Teilen: iOS-Textauswahl ist bei uns nur absatzweise möglich, weil
-  // Markdown jeden Absatz als eigenes <Text selectable> rendert — eine ganze
-  // Antwort lässt sich damit nicht am Stück markieren. Deshalb gibt es pro
-  // Nachricht eine feste Aktionszeile (Kopieren/Antworten/Teilen).
-  const [copied, setCopied] = useState(false);
-  const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => { if (copiedTimer.current) clearTimeout(copiedTimer.current); }, []);
-  const plainText = (item.text || "").trim();
-  const canCopy = plainText.length > 0 && !isBusy;
-  function copyMessage() {
-    Clipboard.setStringAsync(item.text || "").catch(() => {});
-    setCopied(true);
-    if (copiedTimer.current) clearTimeout(copiedTimer.current);
-    copiedTimer.current = setTimeout(() => setCopied(false), 1500);
-  }
-  function shareMessage() {
-    Share.share({ message: item.text || "" }).catch(() => {});
-  }
-  const bubbleStyle = isUser
-    ? styles.userBubble
-    : isLast && isBusy && !item.text
-      ? styles.aiBubbleRunning
-      : isLast && !isBusy && !!item.text
-        ? styles.aiBubbleDone
-        : styles.aiBubble;
-
-  // Swipe nach rechts → antworten. Nur klare horizontale Wischbewegungen
-  // kapern, damit vertikales Scrollen und die native Textauswahl (selectable)
-  // weiter normal funktionieren.
-  const itemRef = useRef(item);
-  itemRef.current = item; // patchMsg ersetzt das Objekt beim Streamen → aktuelles item nachführen
-  const panResponder = useRef(
-    PanResponder.create({
-      onMoveShouldSetPanResponder: (_evt, gesture) =>
-        Math.abs(gesture.dx) > 24 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.5,
-      onPanResponderRelease: (_evt, gesture) => {
-        if (gesture.dx > 48 && Math.abs(gesture.dx) > Math.abs(gesture.dy)) {
-          onReply(itemRef.current);
-        }
-      },
-    }),
-  ).current;
-
-  return (
-    <>
-    <View
-      style={[styles.bubble, bubbleStyle, tooBig && { maxHeight: BUBBLE_PREVIEW_PT, overflow: "hidden" }]}
-      {...panResponder.panHandlers}
-      onLayout={(e) => {
-        const h = e.nativeEvent.layout.height;
-        // Nur nach oben nachführen und nur EINMAL State setzen (sonst Layout-Loop
-        // bzw. Re-Render bei jedem Streaming-Delta).
-        if (!Number.isFinite(h) || h <= rawHRef.current) return;
-        rawHRef.current = h;
-        if (bigH === 0 && tooTall(h)) {
-          setBigH(h);
-          onTooBig?.(itemRef.current, h);
-        }
-      }}
-    >
-      {item.replyTo ? (
-        <View style={styles.replyQuote}>
-          <Text style={styles.replyQuoteText} numberOfLines={2}>{breakUnbreakable(item.replyTo.text)}</Text>
-        </View>
-      ) : null}
-      {isUser ? (
-        <Text selectable style={styles.userText}>
-          {breakUnbreakable(item.text)}
-        </Text>
-      ) : (
-        <>
-          {/* Eigene Fehler-Grenze pro Nachricht: ein defekter DIL-/Markdown-Block darf
-              nicht den ganzen Verlauf (und damit die App) mitnehmen. */}
-          <SichererBlock bereich="dil" kompakt resetKey={String(item.id || "")}>
-            {Array.isArray(item.dil) && item.dil.length > 0 ? (
-              // Ein DilBereich für ALLE Blöcke dieser Nachricht: Slider in Block 1
-              // muss den Chart in Block 2 bewegen (Befund 23.11.2026).
-              <DilBereich jsons={item.dil} onAction={(t) => onDilAction?.(t)}>
-                <View style={{ gap: 8 }}>
-                  <DilRichText text={stripDilFences(item.text || "")} onAction={(t) => onDilAction?.(t)} />
-                  {item.dil.map((block, i) => (
-                    <Dil key={i} json={block} onAction={(t) => onDilAction?.(t)} />
-                  ))}
-                </View>
-              </DilBereich>
-            ) : (
-              <DilRichText text={normalizeBlankRuns(item.text || "")} onAction={(t) => onDilAction?.(t)} />
-            )}
-          </SichererBlock>
-          {isLast && isBusy && item.text ? <StreamingCursor /> : null}
-          {item.error ? (
-            <View style={styles.errorCard}>
-              <View style={styles.errorCardTitleRow}>
-                <Ionicons name="alert-circle-outline" size={15} color={colors.danger} />
-                <Text style={styles.errorCardText}>{item.error.type}</Text>
-              </View>
-              {item.error.retryable && onRetry ? (
-                <Pressable onPress={() => onRetry(item)} style={styles.errorRetryBtn} accessibilityLabel="Antwort erneut versuchen">
-                  <View style={styles.errorRetryRow}>
-                    <Ionicons name="refresh" size={13} color="#ffffff" />
-                    <Text style={styles.errorRetryText}>Erneut versuchen</Text>
-                  </View>
-                </Pressable>
-              ) : null}
-            </View>
-          ) : null}
-        </>
-      )}
-      {item.attachments && item.attachments.length > 0 ? (
-        <View style={styles.attRow}>
-          {item.attachments.map((at, i) =>
-            at.kind === "image" && at.url ? (
-              <AttachThumb key={i} uri={at.url} label={`${at.name}${at.sizeKB ? ` (${at.sizeKB} KB)` : ""} in Vollbild öffnen`} />
-            ) : (
-              <View key={i} style={styles.attChip}>
-                <Ionicons
-                  name={at.kind === "audio" ? "mic-outline" : at.kind === "image" ? "image-outline" : "document-text-outline"}
-                  size={12}
-                  color={colors.muted}
-                />
-                <Text numberOfLines={1} style={styles.attChipText}>
-                  {at.name}
-                  {at.sizeKB ? " · " + (at.sizeKB >= 1024 ? Math.round(at.sizeKB / 1024) + " MB" : at.sizeKB + " KB") : ""}
-                </Text>
-              </View>
-            ),
-          )}
-        </View>
-      ) : null}
-      {item.images && item.images.length > 0 ? (
-        item.images.map((img, i) => <MessageImage key={i} uri={img.uri} />)
-      ) : null}
-      {activity.length > 0 ? (
-        <ActivityList activity={activity} />
-      ) : null}
-      {item.permissions && item.permissions.length > 0 ? (
-        <View style={styles.permissionWrap}>
-          {item.permissions.map((p) => (
-            <PermissionCard key={p.permissionId} p={p} onDecision={onPermission} />
-          ))}
-        </View>
-      ) : null}
-    </View>
-    {canCopy ? (
-      <View style={[styles.msgActions, isUser && styles.msgActionsUser]}>
-        <Pressable onPress={copyMessage} hitSlop={10} accessibilityLabel="Nachricht kopieren" style={styles.msgActionBtn}>
-          <Ionicons name={copied ? "checkmark" : "copy-outline"} size={13} color={copied ? colors.success : colors.muted} />
-          <Text style={[styles.msgActionText, copied && { color: colors.success }]}>{copied ? "Kopiert" : "Kopieren"}</Text>
-        </Pressable>
-        <Pressable onPress={() => onReply(item)} hitSlop={10} accessibilityLabel="Auf Nachricht antworten" style={styles.msgActionBtn}>
-          <Ionicons name="arrow-undo-outline" size={13} color={colors.muted} />
-          <Text style={styles.msgActionText}>Antworten</Text>
-        </Pressable>
-        <Pressable onPress={shareMessage} hitSlop={10} accessibilityLabel="Nachricht teilen" style={styles.msgActionBtn}>
-          <Ionicons name="share-outline" size={13} color={colors.muted} />
-          <Text style={styles.msgActionText}>Teilen</Text>
-        </Pressable>
-      </View>
-    ) : null}
-    {tooBig ? (
-      <Pressable onPress={openFull} style={styles.tooBigRow} hitSlop={8} accessibilityRole="button" accessibilityLabel="Volle Antwort anzeigen">
-        <Ionicons name="chevron-down" size={14} color={colors.accent} />
-        <Text style={styles.tooBigText}>
-          {COLLAPSED_HINT} ({fmtChars((item.text || "").length)} Zeichen{bigH > 0 ? `, ${Math.round(bigH)} pt` : ""})
-        </Text>
-      </Pressable>
-    ) : null}
-    </>
-  );
-}
-
-// Bild-Liste vom Server normalisieren (absolute URIs, Fremdschemata raus).
 function resolveImageList(list: unknown, base: string): { uri: string }[] | undefined {
   if (!Array.isArray(list)) return undefined;
   const out = list
@@ -910,6 +516,7 @@ export default function App() {
   const [folderSuggestion, setFolderSuggestion] = useState<{ chatId: string; folderId: string; name: string } | null>(null);
   // Modell-Menü
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const win = useWindowDimensions();
   // Modell-Sheet: mit 31 Eintraegen laeuft die Liste sonst oben aus dem Bild
   // (Sheet haengt an flex-end, kein Scroll) — PRO/FLASH waren nicht erreichbar.
@@ -948,6 +555,11 @@ export default function App() {
   // Server-Verlaeufe (andere Geraete, WhatsApp, Terminal) unsichtbar, obwohl der
   // Server sie liefert (gemessen 22.11.: 271 App + 272 Terminal + 1 WhatsApp).
   const [chatFilter, setChatFilter] = useState<ChatFilter>("all");
+  // Projekte (Sprint S6): Name-Liste + Chat-Zuordnung kommen vom Server, damit die
+  // Chat-Liste nach Projekt filtern und den Projektnamen je Zeile zeigen kann.
+  const [projectsList, setProjectsList] = useState<{ id: string; name: string }[]>([]);
+  const [chatProjects, setChatProjects] = useState<Record<string, string>>({});
+  const [projectFilter, setProjectFilter] = useState<string>("");
   // Werkzeug-Zeilen im Turn-Volltext (siehe TURN_TOOL_LINES_KEY): Default an.
   const [showTurnToolLines, setShowTurnToolLines] = useState(true);
   const toolLinesRestoredRef = useRef(false);
@@ -1411,6 +1023,23 @@ export default function App() {
     const secure = eigenerOrigin;
     return { "Content-Type": "application/json", ...(apiToken && secure ? { "X-API-Token": apiToken } : {}) };
   }, [serverUrl, apiToken]);
+
+
+  // Projektliste + Zuordnungen laden (S6). Neue Zuordnung gibt es in den Einstellungen
+  // (SettingsSheet) — darum auch bei settingsOpen-Wechsel neu holen.
+  useEffect(() => {
+    let alive = true;
+    const base = serverUrl.replace(/\/+$/, "");
+    fetch(`${base}/api/projects`, { headers: authHeaders() })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: any) => {
+        if (!alive || !d) return;
+        setProjectsList(Array.isArray(d.projects) ? d.projects.map((p: any) => ({ id: String(p.id), name: String(p.name || "") })) : []);
+        setChatProjects(d.chatProjects && typeof d.chatProjects === "object" ? d.chatProjects : {});
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [serverUrl, authHeaders, settingsOpen, tab]);
   // Das Gate (tokenGate.ts) setzt den Token selbst in Anfragen, die VOR dem Keychain-Lesen
   // gestartet wurden — es muss ihn also kennen, sobald er sich ändert (Kopplung/Entkoppeln).
   useEffect(() => { setGateToken(apiToken); }, [apiToken]);
@@ -1647,6 +1276,29 @@ export default function App() {
 
   function patchChat(chatId: string, fn: (c: Chat) => Chat) {
     setChats((cs) => cs.map((c) => (c.id === chatId ? fn(c) : c)));
+  }
+  // Marke setzen (Anheften / Stern / Archiv): sofort sichtbar, Server speichert in
+  // data/chat-marks.json. Schlaegt der Aufruf fehl, wird die Marke zurueckgenommen —
+  // nie eine Marke anzeigen, die der Server nicht kennt.
+  async function setChatMark(chatId: string, field: "pinned" | "starred" | "archived", value: boolean) {
+    const apply = (v: boolean) => {
+      setChats((cs) => cs.map((c) => (c.id === chatId ? { ...c, [field]: v } : c)));
+      setRemoteChats((cs) => cs.map((c) => (c.id === chatId ? { ...c, [field]: v } : c)));
+    };
+    apply(value);
+    try {
+      const base = serverUrl.replace(/\/+$/, "");
+      const chat = chatsRef.current.find((c) => c.id === chatId);
+      const key = chat?.serverKey;
+      const res = await fetch(`${base}/api/chats/${encodeURIComponent(chatId)}/mark`, {
+        method: "PATCH",
+        headers: { ...authHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({ [field]: value, ...(key ? { key } : {}) }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    } catch {
+      apply(!value);
+    }
   }
   function setActiveModel(key: string) {
     if (isModelDeactivated(key)) return; // deaktivierte Slugs (Robotron) nicht setzen
@@ -2180,6 +1832,61 @@ export default function App() {
       // offline → nächster Vordergrund versucht es erneut
     }
   }
+
+  // Live-Abgleich fuer den OFFENEN Chat (Sprint S9, 17.12.2026): bisher fragte die App
+  // Server-Staende nur beim Start/Vordergrund und (alle 45 s) wenn KEIN Chat offen war.
+  // iPhone sendet, iPad hat den Chat offen → es sah die Nachricht erst nach App-Wechsel.
+  // Jetzt: alle 4 s leichter chat-updates-Check + turn-state; laufender fremder Turn
+  // wird angehaengt (Stream), fertige Aenderung nachgeladen.
+  useEffect(() => {
+    if (tab !== "chats" || !activeChatId || !loadedRef.current) return;
+    if (isThisChatBusy) return; // eigener/fremder Turn laeuft schon mit Stream
+    let cancelled = false;
+    const sync = async () => {
+      const id = activeChatId;
+      if (cancelled || abortControllersRef.current.has(id) || liveResumeRef.current.has(id)) return;
+      try {
+        const base = serverUrl.replace(/\/+$/, "");
+        const r = await fetch(`${base}/api/chat-updates`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...authHeaders() },
+          body: JSON.stringify({ ids: [id] }),
+        });
+        if (!r.ok) return;
+        const d: any = await r.json();
+        if (cancelled) return;
+        const local = chatsRef.current.find((c) => c.id === id);
+        const serverT = Number(d?.updates?.[id] || 0);
+        if (serverT > (Number(local?.updatedAt) || 0) + 1500) {
+          const ok = await reloadFromServer(id);
+          if (ok || cancelled) return;
+        }
+        const st = await fetchTurnState(id);
+        if (cancelled || !st?.running) return;
+        markBusy(id, true);
+        setTurnStart(id, st.turnId, st.ageMs, st.queueMs, st.queued);
+        const turnId = String(st.turnId || "");
+        const jetzt = chatsRef.current.find((c) => c.id === id);
+        const plan = planCrossDeviceAttach({
+          running: true,
+          turnId,
+          hasUserMessage: !!jetzt?.messages.some((m) => m.role === "user"),
+          readOnly: !!jetzt?.readOnly,
+        });
+        let blase: string | null = null;
+        if (plan === "load_first") {
+          const frage = await holeLetzteFrage(id);
+          blase = legeTurnBlaseAn(id, frage || undefined);
+        } else if (plan === "attach") {
+          blase = legeTurnBlaseAn(id);
+        }
+        void resumeLiveTurn(id, { turnId, aiMsgId: blase || undefined });
+      } catch { /* offline → naechster Takt */ }
+    };
+    const t = setInterval(() => { void sync(); }, 4000);
+    return () => { cancelled = true; clearInterval(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, activeChatId, isThisChatBusy, serverUrl, authHeaders]);
 
   // Nach einem SERVER-NEUSTART ist die Fehlerblase ("Server neu gestartet") nicht das
   // Ende: der Server hat den Turn als rettbar gespeichert und schreibt die Teilantwort
@@ -3739,6 +3446,28 @@ export default function App() {
     return id;
   }
 
+  /** Handoff (S7): Kurzfassung des offenen Chats holen und damit einen neuen Chat
+   *  starten — die Zusammenfassung steht als Text im Eingabefeld, der Nutzer haengt
+   *  seine Frage an. So nimmt ein neuer Chat den Faden auf, ohne alten Verlauf zu laden. */
+  async function handoffToNewChat() {
+    if (!activeChatId) return;
+    const prev = chats.find((c) => c.id === activeChatId);
+    try {
+      const base = serverUrl.replace(/\/+$/, "");
+      const r = await fetch(`${base}/api/chats/${encodeURIComponent(activeChatId)}/handoff`, { headers: authHeaders() });
+      const d: any = await r.json().catch(() => null);
+      if (!r.ok || !d?.summary) {
+        Alert.alert("Kein Kontext", String(d?.error || `HTTP ${r.status}`));
+        return;
+      }
+      const id = newChat();
+      patchChat(id, (c) => ({ ...c, title: `Fortsetzung: ${prev?.title || "vorheriger Chat"}` }));
+      setInput(String(d.summary) + "\n\n");
+    } catch {
+      Alert.alert("Kein Kontext", "Server nicht erreichbar");
+    }
+  }
+
   /** Chat entfernen — NUR nach Rückfrage.
    *  Vorher löschte der Papierkorb-Button im Chat-Kopf sofort und rief zusätzlich
    *  `/api/new-session` auf — der Server UNLINKT dabei die Session-Datei
@@ -5018,6 +4747,30 @@ export default function App() {
   }
 
   // Fehlgeschlagene KI-Antwort erneut anstoßen: gleiche Bubble wiederverwenden (kein Duplikat).
+  // Bearbeiten (eigene Nachricht): Verlauf hinter der Nachricht leeren und den Text
+  // zum Weiterschreiben in die Eingabe legen — der Nutzer schickt die Fassung selbst ab.
+  function editUserMessage(userMsg: Msg) {
+    const chat = chats.find((c) => c.id === activeChatId);
+    if (!chat || busyChatIds.has(chat.id)) return;
+    const idx = chat.messages.findIndex((m) => m.id === userMsg.id);
+    if (idx < 0) return;
+    const rest = chat.messages.slice(0, idx);
+    setChats((cs) => cs.map((c) => (c.id === chat.id ? { ...c, messages: rest } : c)));
+    setInput(userMsg.text || "");
+    setReplyingTo(null);
+  }
+  // Bewertung (Gut/Schlecht) an den Server melden — best effort, Fehler stoeren nicht.
+  function sendMessageFeedback(m: Msg, value: "up" | "down") {
+    const chatId = activeChatId;
+    if (!chatId) return;
+    const base = serverUrl.replace(/\/+$/, "");
+    void fetch(`${base}/api/chats/${encodeURIComponent(chatId)}/feedback`, {
+      method: "POST",
+      headers: { ...authHeaders(), "Content-Type": "application/json" },
+      body: JSON.stringify({ messageId: m.id, value, turnId: m.turnId }),
+    }).catch(() => { /* Bewertung ist Komfort, kein Blocker */ });
+  }
+
   function retryMessage(aiMsg: Msg) {
     const chat = chats.find((c) => c.id === activeChatId);
     if (!chat || busyChatIds.has(chat.id)) return;
@@ -5100,6 +4853,10 @@ export default function App() {
         isBusy={isThisChatBusy}
         onReply={setReplyingTo}
         onRetry={retryMessage}
+        onRegenerate={retryMessage}
+        onEdit={editUserMessage}
+        onFeedback={sendMessageFeedback}
+        onBranch={() => { if (activeChat) void forkReadOnlyChat(activeChat); }}
         onDilAction={(t) => void send(t)}
         onTooBig={reportTooBig}
         onPermission={(p, decision) => decidePermission(activeChat?.id || "", p.turnId, p.permissionId, decision)}
@@ -5163,6 +4920,15 @@ export default function App() {
                 <Text style={[styles.srcBadgeText, { color: srcBadge.color }]}>{srcBadge.text}</Text>
               </View>
             ) : null}
+            {(() => {
+              const pid = chatProjects[item.id];
+              const pn = pid ? projectsList.find((p) => p.id === pid)?.name : "";
+              return pn ? (
+                <View style={[styles.srcBadge, { borderColor: colors.accent }]}>
+                  <Text style={[styles.srcBadgeText, { color: colors.accent }]}>{pn}</Text>
+                </View>
+              ) : null;
+            })()}
             {item.readOnly ? <Ionicons name="lock-closed" size={10} color={colors.muted} /> : null}
             <Text style={styles.chatMeta} numberOfLines={1} ellipsizeMode="tail">{`${srcLabel} · ${relativeTime(item.updatedAt)}`}</Text>
           </View>
@@ -5170,6 +4936,11 @@ export default function App() {
         </View>
         <View style={styles.chatRight}>
           <View style={styles.chatRightRow}>
+            {item.readOnly ? null : (
+              <Pressable onPress={() => { void setChatMark(item.id, "pinned", !item.pinned); }} hitSlop={8} accessibilityRole="button" accessibilityLabel={item.pinned ? "Anheftung lösen" : "Chat anheften"}>
+                <Ionicons name={item.pinned ? "pin" : "pin-outline"} size={13} color={item.pinned ? colors.accent : colors.muted} />
+              </Pressable>
+            )}
             {item.readOnly ? null : (
               <Pressable onPress={() => { setRenameChatId(item.id); setRenameInput(item.title); }} hitSlop={8} accessibilityRole="button" accessibilityLabel="Bearbeiten">
                 <Ionicons name="pencil" size={13} color={colors.muted} />
@@ -5221,6 +4992,15 @@ export default function App() {
   // sofort sichtbar ist, wie viele Verläufe hinter welcher Ansicht liegen.
   const sourceCounts = chatSourceCounts(mergedChats);
   const filteredChats = filterChatsBySource(mergedChats, chatFilter);
+  // Projekt-Filter (S6): nur Chats, die dem gewaehlten Projekt zugeordnet sind.
+  const projectFiltered = projectFilter
+    ? filteredChats.filter((c) => chatProjects[c.id] === projectFilter)
+    : filteredChats;
+  const projectCounts: Record<string, number> = {};
+  for (const c of filteredChats) {
+    const pid = chatProjects[c.id];
+    if (pid) projectCounts[pid] = (projectCounts[pid] || 0) + 1;
+  }
 
   // Titel-/Vorschau-Suche ueber der Liste: Titel + letzte Nachricht, Gross-/Kleinschreibung egal.
   // Volltext ueber alle Nachrichten folgt in Welle 2 (Index + Treffer-Snippets).
@@ -5238,13 +5018,18 @@ export default function App() {
   );
   const searchedChats = (() => {
     const q = chatSearch.trim();
-    if (!q) return filteredChats;
+    if (!q) return projectFiltered;
     const lower = q.toLowerCase();
     const fullText = matchingChatIds(searchDocs, q);
-    return filteredChats.filter(
+    return projectFiltered.filter(
       (c) => ((c.title || "") + " " + (c.preview || "")).toLowerCase().includes(lower) || fullText.has(c.id),
     );
   })();
+  // Wie ChatGPT: angeheftete Chats stehen oben unter der Ueberschrift "Angeheftet".
+  const orderedChats = [...searchedChats].sort(
+    (a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.updatedAt - a.updatedAt,
+  );
+  const firstPinnedId = orderedChats.find((c) => c.pinned)?.id || null;
 
   // Tastatur oeffnen: die Liste selbst resized nicht (der Eingabebalken macht das),
   // deshalb bleibt die letzte Bubble sonst hinter der Tastatur. ChatGPT haelt sie
@@ -5881,8 +5666,13 @@ export default function App() {
                 <Text style={styles.updateBarText}>Neue Version geladen — antippen zum Neustart</Text>
               </Pressable>
             ) : null}
-            <View style={{ paddingHorizontal: 12, paddingBottom: 8 }}>
-              <SearchField value={chatSearch} onChangeText={setChatSearch} placeholder="Chats durchsuchen" />
+            <View style={{ paddingHorizontal: 12, paddingBottom: 8, flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <View style={{ flex: 1 }}>
+                <SearchField value={chatSearch} onChangeText={setChatSearch} placeholder="Chats durchsuchen" />
+              </View>
+              <Pressable onPress={() => setSettingsOpen(true)} hitSlop={10} accessibilityRole="button" accessibilityLabel="Einstellungen öffnen" style={styles.settingsGear}>
+                <Ionicons name="settings-outline" size={20} color={colors.muted} />
+              </Pressable>
             </View>
             {renderFolders()}
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.srcFilterScroll} contentContainerStyle={styles.srcFilterRow}>
@@ -5906,11 +5696,26 @@ export default function App() {
                 <Text style={[styles.srcFilterText, showTurnToolLines && styles.srcFilterTextActive]}>· Werkzeug</Text>
               </Pressable>
             </ScrollView>
+            {projectsList.length > 0 ? (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.srcFilterScroll} contentContainerStyle={styles.srcFilterRow}>
+                <Pressable onPress={() => setProjectFilter("")} style={[styles.srcFilterChip, !projectFilter && styles.srcFilterChipActive]} hitSlop={4} accessibilityRole="tab" accessibilityLabel="Alle Projekte" accessibilityState={{ selected: !projectFilter }}>
+                  <Text style={[styles.srcFilterText, !projectFilter && styles.srcFilterTextActive]}>Alle Projekte</Text>
+                </Pressable>
+                {projectsList.map((p) => (
+                  <Pressable key={p.id} onPress={() => setProjectFilter(p.id)} style={[styles.srcFilterChip, projectFilter === p.id && styles.srcFilterChipActive]} hitSlop={4} accessibilityRole="tab" accessibilityLabel={`Projekt ${p.name} (${projectCounts[p.id] || 0} Chats)`} accessibilityState={{ selected: projectFilter === p.id }}>
+                    <Text style={[styles.srcFilterText, projectFilter === p.id && styles.srcFilterTextActive]}>{`${p.name} ${projectCounts[p.id] || 0}`}</Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            ) : null}
             <FlatList
-              data={searchedChats}
+              data={orderedChats}
               keyExtractor={(c) => c.id}
               renderItem={(p) => (
                 <SichererBlock bereich="chatzeile" kompakt resetKey={p.item.id}>
+                  {p.item.pinned && p.item.id === firstPinnedId ? (
+                    <Text style={styles.sectionLabel}>Angeheftet</Text>
+                  ) : null}
                   {renderChatItem(p)}
                 </SichererBlock>
               )}
@@ -5986,6 +5791,11 @@ export default function App() {
           )}
         </View>
         <View style={styles.headerActions}>
+          {activeChatId && tab === "chats" ? (
+            <Pressable onPress={() => void handoffToNewChat()} style={styles.chip} hitSlop={6} accessibilityRole="button" accessibilityLabel="Neuen Chat mit Kontext aus diesem Chat starten">
+              <Ionicons name="git-branch-outline" size={16} color={colors.accent} />
+            </Pressable>
+          ) : null}
           {activeChatId && tab === "chats" ? (
             <Pressable onPress={() => deleteChat(activeChatId)} style={styles.chip} hitSlop={6} accessibilityLabel="Chat löschen">
               <Ionicons name="trash-outline" size={16} color={colors.danger} />
@@ -6177,6 +5987,8 @@ export default function App() {
       )}
 
       {/* Modell-Auswahl (Bottom-Sheet) */}
+      <SettingsSheet visible={settingsOpen} onClose={() => setSettingsOpen(false)} serverUrl={serverUrl} authHeaders={authHeaders} chatId={activeChatId} />
+
       <Modal visible={modelMenuOpen} transparent animationType="fade" onRequestClose={() => setModelMenuOpen(false)}>
         <Pressable style={styles.sheetBackdrop} onPress={() => setModelMenuOpen(false)} accessibilityRole="button" accessibilityLabel="Modell-Menü schließen">
           <Pressable style={styles.attachSheet} onPress={() => {}} accessibilityElementsHidden>
@@ -6346,439 +6158,3 @@ export default function App() {
     </SafeAreaView>
   );
 }
-
-const styles = StyleSheet.create({
-  attRow: { flexDirection: "row", flexWrap: "wrap", marginTop: 6, gap: 6 },
-  attThumb: { width: 64, height: 64, borderRadius: 10, backgroundColor: "rgba(127,127,127,0.12)" },
-  imgViewer: { flex: 1, backgroundColor: "rgba(0,0,0,0.93)", justifyContent: "center", alignItems: "center" },
-  imgViewerImg: { width: "100%", height: "82%" },
-  imgViewerHint: { color: "#fff", opacity: 0.7, fontSize: 12, marginTop: 10 },
-  attChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    maxWidth: "100%",
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 10,
-    backgroundColor: "rgba(127,127,127,0.16)",
-  },
-  attChipText: { fontSize: 11, color: colors.muted, maxWidth: 200 },
-
-  safe: { flex: 1, backgroundColor: colors.bg },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  logo: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
-    backgroundColor: colors.accent,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  logoText: { color: "#fff", fontWeight: "800", fontSize: 18 },
-  backBtn: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
-  headerTitles: { flex: 1, marginLeft: 10 },
-  headerTitle: { fontSize: 17, fontWeight: "700", color: colors.text },
-  headerTitleRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  usagePill: { flexShrink: 0, paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999, backgroundColor: colors.surface2 },
-  usagePillText: { fontSize: 11, fontWeight: "600", color: colors.muted },
-  usageSub: { fontSize: 11, color: colors.muted, marginTop: 1 },
-  statusRow: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 2 },
-  dot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.success },
-  headerSub: { fontSize: 12, color: colors.muted },
-  headerActions: { flexDirection: "row", gap: 7 },
-  chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: colors.surface2 },
-  chipActive: { backgroundColor: colors.accentSoft },
-  chipNew: { backgroundColor: colors.accent },
-  chipNewText: { fontSize: 13, color: "#fff", fontWeight: "600" },
-  chipRow: { flexDirection: "row", alignItems: "center", gap: 5 },
-  modelChipText: { fontSize: 10, fontWeight: "800", letterSpacing: 0.5 },
-  iconBtn: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface2 },
-  tabs: { flexDirection: "row", backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
-  tab: { flex: 1, alignItems: "center", paddingVertical: 11 },
-  tabActive: { borderBottomWidth: 2, borderBottomColor: colors.accent },
-  tabText: { fontSize: 15, color: colors.muted },
-  tabTextActive: { color: colors.accent, fontWeight: "700" },
-  tabRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  list: { flex: 1 },
-  // Breite Geraete: zwei Spalten (iPad 1024 px, Split-View, quer).
-  splitRow: { flex: 1, flexDirection: "row" },
-  splitListe: { borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: colors.border },
-  splitChat: { flex: 1 },
-  splitLeer: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10 },
-  splitLeerText: { color: colors.muted, fontSize: 13 },
-  loadOlder: {
-    alignSelf: "center",
-    marginVertical: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 16,
-  },
-  loadOlderText: { fontSize: 13, color: colors.muted, textAlign: "center" },
-  listContent: { padding: 12, paddingBottom: 16 },
-  // inverted-Liste: der Inhalt ist gespiegelt, deshalb liegt der Abstand unter der
-  // letzten Nachricht hier oben (paddingTop) statt unten.
-  listContentInverted: { padding: 12, paddingTop: 16 },
-  // overflow:hidden ist der letzte Schutz: ein Kind mit zu großer intrinsischer Breite
-  // (langer unbrechbarer String in einem Widget) darf nicht mehr aus der Blase malen.
-  bubble: { maxWidth: "86%", padding: 12, borderRadius: 18, marginBottom: 8, overflow: "hidden" },
-  // ChatGPT-Look: User rechts in hellgrauer Blase (oai-bg-user-message #0000000D), KI flach.
-  userBubble: { alignSelf: "flex-end", backgroundColor: oaicolors.bgUserMessage },
-  aiBubble: { backgroundColor: "transparent", borderBottomLeftRadius: 5 },
-  aiBubbleRunning: { backgroundColor: "transparent" },
-  aiBubbleDone: { backgroundColor: "transparent" },
-  msgImage: { width: "100%", height: 260, borderRadius: 12, marginTop: 8, backgroundColor: "transparent" },
-  imgFailedRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 6 },
-  imgFailedText: { color: colors.muted, fontSize: 13, fontStyle: "italic" },
-  tooBigRow: { flexDirection: "row", alignItems: "flex-start", gap: 6, marginTop: 6, marginBottom: 8, maxWidth: "86%", paddingHorizontal: 4 },
-  msgActions: { flexDirection: "row", alignItems: "center", gap: 16, marginTop: 2, marginBottom: 10, paddingHorizontal: 6 },
-  msgActionsUser: { alignSelf: "flex-end" },
-  msgActionBtn: { flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 3, paddingHorizontal: 2 },
-  msgActionText: { color: colors.muted, fontSize: 12 },
-  tooBigText: { flex: 1, color: colors.accent, fontSize: 12, lineHeight: 16 },
-  userText: { color: colors.text, fontSize: 16, lineHeight: 22, fontFamily: uiFontFamily },
-  aiText: { color: colors.text, fontSize: 17, lineHeight: 24, fontFamily: aiFontFamily },
-  activityWrap: { gap: 6, marginTop: 8, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 8 },
-  activitySummary: { color: colors.muted, fontSize: 12, fontWeight: "600", marginBottom: 2 },
-  activityToggle: { paddingVertical: 4 },
-  toolCard: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    gap: 4,
-  },
-  toolCardErr: { borderColor: colors.danger, backgroundColor: "#fdf3f1" },
-  toolCardHeader: { flexDirection: "row", alignItems: "center", gap: 6 },
-  toolCardIcon: { fontSize: 14 },
-  toolCardLabel: { color: colors.text, fontSize: 13, fontWeight: "600", flex: 1 },
-  toolCardStatus: { fontSize: 13 },
-  toolDot: { width: 8, height: 8, borderRadius: 4 },
-  toolCardArgs: { color: colors.muted, fontSize: 11, fontFamily: monoFontFamily, marginTop: 1 },
-  activityResult: { color: colors.muted, fontSize: 11, fontFamily: monoFontFamily, marginTop: 2, lineHeight: 16 },
-  permissionWrap: { gap: 6, marginTop: 8 },
-  permissionCard: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.accent,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    gap: 6,
-  },
-  permissionHeader: { flexDirection: "row", alignItems: "center", gap: 6 },
-  permissionTitle: { color: colors.text, fontSize: 14, fontWeight: "600", flex: 1 },
-  permissionDesc: { color: colors.muted, fontSize: 12, fontFamily: monoFontFamily, lineHeight: 17 },
-  permissionActions: { flexDirection: "row", gap: 8, marginTop: 2 },
-  permissionBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 999,
-  },
-  permissionAllow: { backgroundColor: colors.success },
-  permissionDeny: { backgroundColor: colors.danger },
-  permissionBtnDisabled: { opacity: 0.5 },
-  permissionBtnText: { color: "#ffffff", fontSize: 13, fontWeight: "700" },
-  permissionStatus: { color: colors.muted, fontSize: 12, fontWeight: "600" },
-  empty: { alignItems: "center", marginTop: 70, paddingHorizontal: 28 },
-  emptyTitle: { fontSize: 22, fontWeight: "800", color: colors.text, textAlign: "center" },
-  emptyText: { fontSize: 15, color: colors.muted, textAlign: "center", marginTop: 10, lineHeight: 22 },
-  suggestionRow: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8, marginTop: 20 },
-  suggestionChip: { paddingHorizontal: 14, paddingVertical: 9, borderRadius: 999, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
-  suggestionChipText: { fontSize: 14, color: colors.text },
-  thinking: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 8, paddingHorizontal: 4 },
-  thinkingText: { color: colors.muted, fontSize: 13, flex: 1 },
-  thinkingBlock: { backgroundColor: colors.surface2, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8, marginBottom: 8 },
-  thinkingHeader: { flexDirection: "row", alignItems: "center", gap: 8 },
-  thinkingScroll: { maxHeight: 220, marginTop: 8 },
-  thinkingDetail: { color: colors.muted, fontSize: 13, lineHeight: 19, fontFamily: monoFontFamily },
-  errorCard: { marginTop: 8, padding: 12, borderRadius: 12, backgroundColor: colors.surface2, borderWidth: 1, borderColor: colors.border, gap: 8 },
-  errorCardText: { color: colors.danger, fontSize: 13, fontWeight: "600" },
-  errorCardTitleRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  errorRetryBtn: { alignSelf: "flex-start", paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, backgroundColor: colors.accent },
-  errorRetryText: { color: "#ffffff", fontSize: 13, fontWeight: "700" },
-  errorRetryRow: { flexDirection: "row", alignItems: "center", gap: 5 },
-  compactionWrap: { alignItems: "center", gap: 6, flex: 1 },
-  compactionTrack: { width: "100%", height: 4, borderRadius: 2, backgroundColor: colors.border },
-  compactionFill: { height: "100%", borderRadius: 2, backgroundColor: colors.accent },
-  inputBar: {
-    flexDirection: "row",
-    alignItems: "flex-end",
-    gap: 8,
-    padding: 10,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  taskInputBar: {
-    flexDirection: "row",
-    alignItems: "flex-end",
-    gap: 8,
-    padding: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  taskHint: { fontSize: 13, color: colors.muted, lineHeight: 18, marginBottom: 4 },
-  taskCard: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 12,
-    padding: 12,
-    gap: 6,
-  },
-  taskHeader: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
-  taskMessage: { flex: 1, fontSize: 15, fontWeight: "600", color: colors.text },
-  taskBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },
-  taskBadgeText: { color: "#ffffff", fontSize: 11, fontWeight: "700" },
-  taskResult: { fontSize: 14, color: colors.muted, lineHeight: 20 },
-  schedSection: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 12, marginTop: 8, gap: 8 },
-  schedHeader: { fontSize: 15, fontWeight: "700", color: colors.text },
-  schedMessageInput: {
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 15,
-    color: colors.text,
-    backgroundColor: colors.surface,
-    minHeight: 44,
-  },
-  schedPresets: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  schedChip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
-  schedChipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
-  schedChipText: { fontSize: 12, color: colors.text },
-  schedChipTextActive: { color: "#ffffff", fontWeight: "700" },
-  schedRow: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" },
-  schedLabel: { fontSize: 13, color: colors.muted },
-  schedField: {
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    fontSize: 14,
-    color: colors.text,
-    backgroundColor: colors.surface2,
-    minWidth: 72,
-    textAlign: "center",
-  },
-  schedDays: { flexDirection: "row", gap: 4 },
-  dayChip: { width: 30, height: 30, borderRadius: 15, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, alignItems: "center", justifyContent: "center" },
-  dayChipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
-  dayChipText: { fontSize: 12, color: colors.text },
-  dayChipTextActive: { color: "#ffffff", fontWeight: "700" },
-  schedAddBtn: { alignSelf: "flex-start", backgroundColor: colors.accent, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 999 },
-  schedAddText: { color: "#ffffff", fontSize: 14, fontWeight: "700" },
-  schedList: { gap: 6, marginTop: 4 },
-  schedCard: { flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 10 },
-  schedCardText: { flex: 1 },
-  schedCardLabel: { fontSize: 12, color: colors.accent, fontWeight: "700" },
-  schedCardMsg: { fontSize: 14, color: colors.text, marginTop: 2 },
-  chatItem: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    minHeight: 96,
-    padding: 12,
-    borderRadius: 14,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  chatItemActive: { borderColor: colors.accent },
-  chatAvatar: { width: 42, height: 42, borderRadius: 21, backgroundColor: colors.accentSoft, alignItems: "center", justifyContent: "center", position: "relative" },
-  chatStatusDot: { position: "absolute", top: -1, right: -1, width: 13, height: 13, borderRadius: 7, borderWidth: 2, borderColor: colors.surface },
-  // Feste Blockhöhe = kein Layout-Sprung zwischen 1- und 2-zeiligen Titeln.
-  chatInfo: { flex: 1, minHeight: 68, justifyContent: "center" },
-  chatTitle: { fontSize: 15, fontWeight: "600", lineHeight: 19, color: colors.text },
-  chatPreview: { fontSize: 12, lineHeight: 16, color: colors.muted, marginTop: 2 },
-  chatTitleRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  chatMetaRow: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 3, height: 16 },
-  chatMeta: { fontSize: 11, lineHeight: 15, color: colors.muted, flexShrink: 1 },
-  srcBadge: { borderWidth: 1, borderRadius: 6, paddingHorizontal: 5, paddingVertical: 1 },
-  srcBadgeText: { fontSize: 9, fontWeight: "700", letterSpacing: 0.3 },
-  srcFilterRow: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingBottom: 8 },
-  srcFilterScroll: { flexGrow: 0 },
-  updateBar: { flexDirection: "row", alignItems: "center", gap: 8, marginHorizontal: 12, marginBottom: 8, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 12, borderWidth: 1, borderColor: colors.accent, backgroundColor: colors.accentSoft },
-  updateBarText: { flex: 1, fontSize: 13, fontWeight: "600", color: colors.accent },
-  srcFilterChip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  srcFilterChipActive: { borderColor: colors.accent, backgroundColor: colors.accentSoft },
-  srcFilterText: { fontSize: 12, color: colors.muted, fontWeight: "600" },
-  srcFilterTextActive: { color: colors.accent },
-  readOnlyBar: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 8, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface2 },
-  readOnlyText: { flex: 1, fontSize: 12, color: colors.muted },
-  readOnlyBtn: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: colors.accentSoft },
-  readOnlyBtnText: { fontSize: 12, fontWeight: "700", color: colors.accent },
-  chatRight: { alignItems: "flex-end", gap: 6 },
-  chatTime: { fontSize: 11, color: colors.muted },
-  micBtn: { width: 42, height: 42, borderRadius: 999, backgroundColor: colors.surface2, alignItems: "center", justifyContent: "center" },
-  micBtnActive: { backgroundColor: colors.danger },
-  attachPreview: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 6, padding: 8, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface },
-  sheetBackdrop: { flex: 1, backgroundColor: "rgba(26,25,24,0.4)", justifyContent: "flex-end" },
-  attachSheet: { backgroundColor: colors.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingTop: 10, paddingBottom: 30, paddingHorizontal: 20 },
-  attachSheetHandle: { alignSelf: "center", width: 36, height: 4, borderRadius: 2, backgroundColor: colors.border, marginBottom: 14 },
-  attachSheetTitle: { fontSize: 13, fontWeight: "600", color: colors.muted, textAlign: "center", marginBottom: 18 },
-  attachSheetRow: { flexDirection: "row", justifyContent: "space-around", flexWrap: "wrap", rowGap: 14, marginBottom: 18 },
-  attachSheetItem: { alignItems: "center", gap: 8 },
-  attachSheetIcon: { width: 56, height: 56, borderRadius: 28, backgroundColor: colors.surface2, alignItems: "center", justifyContent: "center" },
-  attachSheetLabel: { fontSize: 13, color: colors.text },
-  attachSheetCancel: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 14, alignItems: "center" },
-  attachSheetCancelText: { fontSize: 16, color: colors.danger },
-  attachChip: { color: colors.text, fontSize: 13, maxWidth: 200 },
-  attachChipWrap: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 12, backgroundColor: colors.surface2, borderWidth: 1, borderColor: colors.border, maxWidth: 220 },
-  attachThumb: { width: 46, height: 46, borderRadius: 8 },
-  replyBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    padding: 8,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    backgroundColor: colors.surface2,
-  },
-  replyBarQuote: { flex: 1 },
-  replyBarLabel: { fontSize: 11, color: colors.accent, fontWeight: "700" },
-  replyBarText: { fontSize: 13, color: colors.muted, marginTop: 1 },
-  replyQuote: {
-    backgroundColor: "rgba(0,0,0,0.05)",
-    borderLeftWidth: 3,
-    borderLeftColor: colors.accent,
-    borderRadius: 6,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    marginBottom: 6,
-  },
-  replyQuoteText: { color: colors.muted, fontSize: 13, fontStyle: "italic" },
-  stopBtn: { backgroundColor: colors.danger },
-  input: {
-    flex: 1,
-    minHeight: 42,
-    maxHeight: 120,
-    borderWidth: 0,
-    borderRadius: 20,
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    paddingBottom: 10,
-    fontSize: 16,
-    color: colors.text,
-    backgroundColor: colors.surface2,
-  },
-  counterRow: { flexDirection: "row", justifyContent: "flex-end", alignItems: "center", minHeight: 0 },
-  sendBtn: { width: 42, height: 42, borderRadius: 999, backgroundColor: colors.accent, alignItems: "center", justifyContent: "center" },
-  sendBtnDisabled: { backgroundColor: colors.muted },
-  disclaimer: { textAlign: "center", color: colors.muted, fontSize: 11, paddingTop: 2, paddingBottom: 6 },
-  modelBar: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingBottom: 4, backgroundColor: colors.surface },
-  modelBarChip: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, borderWidth: 1, borderColor: colors.border, alignSelf: "flex-start" },
-  // Auto-Modus-Chip: gleiche Form wie der Modell-Chip, Farbe/Punkt zeigen den Zustand.
-  autoModeChipOn: { borderColor: colors.accent, backgroundColor: "rgba(2,133,255,0.10)" },
-  autoModeDot: { width: 7, height: 7, borderRadius: 999, backgroundColor: colors.border },
-  autoModeDotOn: { backgroundColor: colors.accent },
-  autoModeTextOn: { color: colors.accent },
-  modelBarText: { fontSize: 11, fontWeight: "700", color: colors.muted, letterSpacing: 0.4 },
-  modalBackdrop: { flex: 1, backgroundColor: "rgba(26,25,24,0.35)", justifyContent: "center", padding: 24 },
-  modalCard: { backgroundColor: colors.surface, borderRadius: 16, padding: 20, borderWidth: 1, borderColor: colors.border },
-  modalTitle: { fontSize: 18, fontWeight: "700", color: colors.text },
-  modalHint: { fontSize: 13, color: colors.muted, marginTop: 12, lineHeight: 18 },
-  urlInput: {
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 15,
-    color: colors.text,
-    backgroundColor: colors.surface2,
-    marginTop: 6,
-  },
-  modalButtons: { flexDirection: "row", justifyContent: "flex-end", gap: 10, marginTop: 16 },
-  modalCancel: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: 10 },
-  modalCancelText: { color: colors.muted, fontSize: 15 },
-  folderSubBtn: { color: colors.accent, fontSize: 15, fontWeight: "600" },
-  modalSave: { paddingHorizontal: 18, paddingVertical: 10, borderRadius: 10, backgroundColor: colors.accent },
-  modalSaveText: { color: "#ffffff", fontSize: 15, fontWeight: "600" },
-  chatRightRow: { flexDirection: "row", alignItems: "center", gap: 10 },
-  // Ordner/Projekte
-  foldersBar: { paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface },
-  foldersBarContent: { gap: 8, alignItems: "center" },
-  folderChip: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, backgroundColor: colors.surface2, borderWidth: 1, borderColor: colors.border },
-  folderChipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
-  folderChipText: { fontSize: 13, color: colors.text },
-  folderChipTextActive: { color: "#ffffff", fontWeight: "700" },
-  folderSuggestion: { flexDirection: "row", alignItems: "center", gap: 8, padding: 8, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.accentSoft },
-  folderSuggestionText: { flex: 1, fontSize: 13, color: colors.text },
-  folderSuggestionYes: { fontSize: 13, fontWeight: "700", color: colors.accent },
-  // Plugins
-  pluginsSubTabs: { flexDirection: "row", flexWrap: "wrap", gap: 6, padding: 10, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface },
-  pluginsSubTab: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, backgroundColor: colors.surface2, borderWidth: 1, borderColor: colors.border },
-  pluginsSubTabActive: { backgroundColor: colors.accent, borderColor: colors.accent },
-  pluginsSubTabText: { fontSize: 13, color: colors.text },
-  pluginsSubTabTextActive: { color: "#ffffff", fontWeight: "700" },
-  pluginsHint: { fontSize: 13, color: colors.muted, lineHeight: 18, marginBottom: 12 },
-  pluginsSectionTitle: { fontSize: 14, fontWeight: "700", color: colors.text, marginTop: 10, marginBottom: 6 },
-  pluginsEmpty: { fontSize: 13, color: colors.muted, marginBottom: 6 },
-  connectorsWrap: { gap: 4 },
-  connectorForm: { marginTop: 8, gap: 8, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 12 },
-  metaList: { gap: 8 },
-  metaCard: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 12, gap: 4 },
-  metaCardHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  metaName: { fontSize: 15, fontWeight: "700", color: colors.text, flex: 1 },
-  metaDesc: { fontSize: 13, color: colors.muted, lineHeight: 18 },
-  metaStatus: { fontSize: 12, color: colors.muted, marginTop: 2, lineHeight: 16 },
-  metaCron: { fontSize: 12, color: colors.accent, fontWeight: "700" },
-  metaAgent: { fontSize: 12, color: colors.accent },
-  loginBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    alignSelf: "flex-start",
-    gap: 6,
-    marginTop: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: colors.accent,
-  },
-  loginBtnPressed: { opacity: 0.6 },
-  loginBtnText: { fontSize: 12, fontWeight: "700", color: colors.accent },
-  metaDot: { width: 9, height: 9, borderRadius: 5 },
-  // Modell-Menü
-  modelMenuContent: { paddingBottom: 6 },
-  modelGroupTitle: { fontSize: 11, fontWeight: "700", letterSpacing: 0.6, color: colors.muted, textTransform: "uppercase", marginTop: 10, marginBottom: 2, paddingHorizontal: 6 },
-  modelMenuItem: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 13, paddingHorizontal: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
-  modelMenuItemActive: { backgroundColor: colors.accentSoft, borderRadius: 10, paddingHorizontal: 10 },
-  modelMenuItemText: { fontSize: 15, color: colors.text },
-  modelMenuItemTextActive: { color: colors.accent, fontWeight: "700" },
-  // deaktiviert (z. B. Robotron via Laptop-Tunnel): sichtbar, aber ausgegraut
-  modelMenuItemTextDeactivated: { color: colors.muted, opacity: 0.7 },
-  // Geräte-Kopplung
-  pairBackdrop: { flex: 1, backgroundColor: "rgba(6,8,12,0.92)", alignItems: "center", justifyContent: "center", paddingHorizontal: 22 },
-  pairCard: { width: "100%", maxWidth: 420, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 18, padding: 20, gap: 10 },
-  pairTitle: { fontSize: 19, fontWeight: "700", color: colors.text },
-  pairHint: { fontSize: 13, color: colors.muted, lineHeight: 19 },
-  pairInput: { backgroundColor: colors.surface2, borderWidth: 1, borderColor: colors.border, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 11, color: colors.text, fontSize: 15 },
-  pairCodeInput: { backgroundColor: colors.surface2, borderWidth: 1, borderColor: colors.border, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 11, color: colors.text, fontSize: 24, letterSpacing: 8, textAlign: "center" },
-  appleWrap: { marginBottom: 10, gap: 8 },
-  appleButton: { width: "100%", height: 48 },
-  pairSwitchHint: { fontSize: 13, color: colors.muted, textAlign: "center" },
-  pairError: { fontSize: 13, color: "#ff8a8a" },
-  pairButton: { backgroundColor: colors.accent, borderRadius: 12, paddingVertical: 13, alignItems: "center", marginTop: 4 },
-  pairButtonText: { color: "#ffffff", fontWeight: "700", fontSize: 15 },
-  pairSkip: { alignItems: "center", paddingVertical: 6 },
-  pairSkipText: { color: colors.muted, fontSize: 13 },
-});

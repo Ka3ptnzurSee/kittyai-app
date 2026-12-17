@@ -9,7 +9,7 @@
 //
 // Migration: Bestehende Klartext-Bestände werden beim ersten Laden übernommen, neu
 // verschlüsselt und der Klartext entfernt (siehe App.tsx-Ladelogik).
-import * as SecureStore from "expo-secure-store";
+import * as SecureStore from "./secureCompat";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Crypto from "expo-crypto";
 import { bytesToHex, hexToBytes, utf8ToBytes } from "@noble/ciphers/utils.js";

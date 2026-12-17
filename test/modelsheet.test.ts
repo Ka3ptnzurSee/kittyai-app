@@ -68,7 +68,7 @@ test("Hoehenklammer: 62 % der Fensterhoehe, 240–560 pt", () => {
   assert.equal(modelSheetMaxHeight(1366), 560); // iPad → Deckel
   assert.equal(modelSheetMaxHeight(300), 240); // klein → Untergrenze
   // Grenzfaelle direkt um Deckel und Untergrenze (Rundung Math.round)
-  assert.equal(modelSheetMaxHeight(854), 530);
+  assert.equal(modelSheetMaxHeight(854), 529); // 854*0.62 = 529.48 -> Math.round 529
   assert.equal(modelSheetMaxHeight(903), 560);
   assert.equal(modelSheetMaxHeight(904), 560);
   assert.equal(modelSheetMaxHeight(1), 240);

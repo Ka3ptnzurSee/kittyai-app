@@ -199,3 +199,34 @@ test("R2: Cache-Nutzlast zaehlt echte Bytes und kuerzt statt still zu verwerfen"
   assert.equal(riesig.payload, null);
   assert.equal(riesig.anzahl, 0);
 });
+
+test("Marken vom Server: pinned/starred/archived werden gespiegelt, Archiv aus der Liste genommen", () => {
+  const lokal = [{ id: "c1", title: "Alt", updatedAt: 10 }];
+  const res = mergeServerChats(lokal, [
+    { id: "c1", title: "Neu", updatedAt: 20, known: true, pinned: true, starred: true },
+    { id: "c2", title: "Weg", updatedAt: 30, archived: true },
+    { id: "c3", title: "Sichtbar", updatedAt: 40, pinned: true },
+  ]);
+  const c1 = res.chats.find((c) => c.id === "c1")!;
+  assert.equal(c1.pinned, true);
+  assert.equal(c1.starred, true);
+  assert.equal(res.chats.some((c) => c.id === "c2"), false, "archivierter Server-Chat darf nicht neu erscheinen");
+  const c3 = res.remote.find((c) => c.id === "c3")!;
+  assert.equal(c3.pinned, true);
+});
+
+test("Archivierte lokale Chats verschwinden aus chats (Server-Marke schlaegt lokal)", () => {
+  const lokal = [{ id: "c1", title: "Alt", updatedAt: 10 }, { id: "c2", title: "Bleibt", updatedAt: 5 }];
+  const res = mergeServerChats(lokal, [
+    { id: "c1", title: "Alt", updatedAt: 10, known: true, archived: true },
+    { id: "c2", title: "Bleibt", updatedAt: 5, known: true, archived: false },
+  ]);
+  assert.deepEqual(res.chats.map((c) => c.id), ["c2"]);
+});
+
+test("Ohne Marken bleibt die Liste unveraendert (Rueckwaertskompatibilitaet)", () => {
+  const lokal = [{ id: "c1", title: "A", updatedAt: 1 }];
+  const res = mergeServerChats(lokal, [{ id: "c1", title: "A", updatedAt: 1, known: true }]);
+  assert.equal(res.chats.length, 1);
+  assert.equal(res.chats[0].pinned, undefined);
+});

@@ -1,0 +1,172 @@
+/**
+ * ui/SettingsSheet.tsx — persoenliche Einstellungen (Sprint S4, 17.12.2026).
+ *
+ * Laedt GET /api/settings, schaltet einzelne Werte per PATCH /api/settings um.
+ * Bewusst nur die Schluessel, die KittyAI wirklich benutzt (siehe
+ * server/routes/settings.js SETTINGS_DEFAULTS) — keine toten Regler.
+ */
+import React, { useEffect, useState } from "react";
+import { Modal, ScrollView, Switch, Text, View } from "react-native";
+import { Ionicons } from "../icons";
+import { colors } from "../theme";
+import { styles } from "../styles";
+import { Pressable } from "../components";
+import { ProjectsSection } from "./ProjectsSection";
+
+export type KittySettings = {
+  language: "de" | "en";
+  voice: string;
+  defaultModel: string;
+  showActivity: boolean;
+  showThinking: boolean;
+  memoryEnabled: boolean;
+  autoMode: boolean;
+  compactAuto: boolean;
+};
+
+const TOGGLES: { key: keyof KittySettings; label: string; hint: string }[] = [
+  { key: "showActivity", label: "Werkzeug-Schritte anzeigen", hint: "Karten mit Tool-Aufrufen unter der Antwort" },
+  { key: "showThinking", label: "Denk-Block anzeigen", hint: "„Ns nachgedacht“ — Laufzeit des Modells" },
+  { key: "memoryEnabled", label: "Persönliches Gedächtnis", hint: "Gespeichertes Wissen in Antworten einbeziehen" },
+  { key: "autoMode", label: "Auto-Modus für neue Chats", hint: "Kitty arbeitet selbstständig weiter, bis das Ziel erreicht ist" },
+  { key: "compactAuto", label: "Lange Verläufe automatisch verdichten", hint: "Fasst alte Nachrichten zusammen statt sie zu löschen" },
+];
+
+export function SettingsSheet({
+  visible,
+  onClose,
+  serverUrl,
+  authHeaders,
+  chatId,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  serverUrl: string;
+  authHeaders: () => Record<string, string>;
+  chatId?: string | null;
+}) {
+  const [settings, setSettings] = useState<KittySettings | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [projectsOpen, setProjectsOpen] = useState(false);
+
+  useEffect(() => {
+    if (!visible) return;
+    let alive = true;
+    setError("");
+    const base = serverUrl.replace(/\/+$/, "");
+    fetch(`${base}/api/settings`, { headers: authHeaders() })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((d: any) => { if (alive && d?.settings) setSettings(d.settings as KittySettings); })
+      .catch((e) => { if (alive) setError(`Einstellungen nicht ladbar (${e?.message || "Netz"})`); });
+    return () => { alive = false; };
+  }, [visible, serverUrl, authHeaders]);
+
+  async function patch(patch: Partial<KittySettings>) {
+    if (!settings || busy) return;
+    const before = settings;
+    setSettings({ ...settings, ...patch });
+    setBusy(true);
+    try {
+      const base = serverUrl.replace(/\/+$/, "");
+      const res = await fetch(`${base}/api/settings`, {
+        method: "PATCH",
+        headers: { ...authHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const d: any = await res.json();
+      if (d?.settings) setSettings(d.settings as KittySettings);
+    } catch {
+      setSettings(before); // nicht anzeigen, was der Server nicht kennt
+      setError("Speichern fehlgeschlagen — Wert zurückgenommen");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <Pressable style={styles.sheetBackdrop} onPress={onClose} accessibilityRole="button" accessibilityLabel="Einstellungen schließen">
+        <Pressable style={styles.attachSheet} onPress={() => {}} accessibilityElementsHidden>
+          <View style={styles.attachSheetHandle} />
+          <Text style={styles.attachSheetTitle}>Einstellungen</Text>
+          {error ? <Text style={styles.pairError}>{error}</Text> : null}
+          <ScrollView showsVerticalScrollIndicator style={{ maxHeight: 420 }}>
+            {settings ? (
+              <>
+                <View style={styles.settingRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.settingLabel}>Sprache</Text>
+                    <Text style={styles.settingHint}>Antworten und Oberfläche</Text>
+                  </View>
+                  {(["de", "en"] as const).map((lang) => (
+                    <Pressable
+                      key={lang}
+                      onPress={() => void patch({ language: lang })}
+                      style={[styles.srcFilterChip, settings.language === lang && styles.srcFilterChipActive]}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Sprache ${lang === "de" ? "Deutsch" : "Englisch"}`}
+                    >
+                      <Text style={[styles.srcFilterText, settings.language === lang && styles.srcFilterTextActive]}>
+                        {lang === "de" ? "Deutsch" : "English"}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+                {TOGGLES.map((t) => (
+                  <View key={t.key} style={styles.settingRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.settingLabel}>{t.label}</Text>
+                      <Text style={styles.settingHint}>{t.hint}</Text>
+                    </View>
+                    <Switch
+                      value={!!settings[t.key]}
+                      onValueChange={(v) => void patch({ [t.key]: v } as Partial<KittySettings>)}
+                      trackColor={{ false: colors.border, true: colors.accent }}
+                    />
+                  </View>
+                ))}
+                <Pressable
+                  onPress={() => setProjectsOpen((v) => !v)}
+                  style={styles.settingRow}
+                  accessibilityRole="button"
+                  accessibilityLabel="Projekte aufklappen"
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.settingLabel}>Projekte &amp; Anweisungen</Text>
+                    <Text style={styles.settingHint}>
+                      {projectsOpen ? "Tippen zum Zuklappen" : "Eigene Arbeitsbereiche mit festen Anweisungen"}
+                    </Text>
+                  </View>
+                  <Ionicons name={projectsOpen ? "chevron-up" : "chevron-down"} size={18} color={colors.muted} />
+                </Pressable>
+                {projectsOpen ? (
+                  <ProjectsSection serverUrl={serverUrl} authHeaders={authHeaders} chatId={chatId} />
+                ) : null}
+                <View style={styles.settingRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.settingLabel}>Stimme</Text>
+                    <Text style={styles.settingHint}>{settings.voice}</Text>
+                  </View>
+                </View>
+                <View style={styles.settingRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.settingLabel}>Standardmodell</Text>
+                    <Text style={styles.settingHint}>{settings.defaultModel || "letztes Modell des Chats"}</Text>
+                  </View>
+                  <Ionicons name="phone-portrait-outline" size={16} color={colors.muted} />
+                </View>
+              </>
+            ) : (
+              <Text style={styles.settingHint}>{error ? "" : "Lädt …"}</Text>
+            )}
+          </ScrollView>
+          <Pressable onPress={onClose} style={styles.pairButton} accessibilityRole="button" accessibilityLabel="Fertig">
+            <Text style={styles.pairButtonText}>Fertig</Text>
+          </Pressable>
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}

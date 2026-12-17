@@ -1111,15 +1111,23 @@ export function createOpenedRegistry(store: OpenedStore, maxIds = 300) {
   };
 }
 
-/** Chat-Titel aus der ersten Nutzernachricht ableiten (gekürzt, an Wortgrenze). */
-export function deriveTitle(raw: string, maxChars = 18): string {
+/** Chat-Titel aus der ersten Nutzernachricht ableiten (gekürzt, an Wortgrenze).
+ *  Zielmass wie ChatGPT (Messung 17.12.2026: 16–37 Zeichen, Median 25): 48 Zeichen,
+ *  nie unter 3 Woerter, Satzzeichen am Schnittende weg. */
+export function deriveTitle(raw: string, maxChars = 48): string {
   const cleaned = raw.replace(/\s+/g, " ").trim();
   if (!cleaned) return "";
   if (cleaned.length <= maxChars) return cleaned;
   const cut = cleaned.slice(0, maxChars);
   const lastSpace = cut.lastIndexOf(" ");
-  const truncated = lastSpace > 0 ? cut.slice(0, lastSpace) : cut;
-  return truncated ? `${truncated}…` : "";
+  let truncated = lastSpace > 0 ? cut.slice(0, lastSpace) : cut;
+  // Mindestens 3 Woerter: sonst bis zu 6 Woerter weiternehmen, auch wenn es laenger wird.
+  if (truncated.split(" ").filter(Boolean).length < 3) {
+    const m = cleaned.match(/^\S+(?:\s+\S+){0,5}/);
+    if (m && m[0].includes(" ") && m[0].length > truncated.length && m[0].length <= maxChars + 6) truncated = m[0];
+  }
+  truncated = truncated.replace(/[\s,;:.\-–—/|(\[{]+$/u, "").trim();
+  return truncated ? `${truncated}…` : cleaned.slice(0, maxChars) + "…";
 }
 
 // ───────────────────────────── Bilder in Chat-Antworten ─────────────────────────────
@@ -1363,6 +1371,9 @@ export type ServerChat = {
   updatedAt?: number | string | null;
   known?: boolean | null;
   active?: boolean | null;
+  pinned?: boolean | null;
+  starred?: boolean | null;
+  archived?: boolean | null;
 };
 
 export type SyncChatLike = {
@@ -1373,6 +1384,10 @@ export type SyncChatLike = {
   serverKey?: string;
   source?: string;
   readOnly?: boolean;
+  /** Marken vom Server (data/chat-marks.json): angeheftet, Stern, Archiv. */
+  pinned?: boolean;
+  starred?: boolean;
+  archived?: boolean;
   /** Vorschau der letzten Nachricht (Server-Liste) — die Huelle hat keinen Verlauf. */
   preview?: string;
   /** Lokal bewusst gesetzter Titel — wird vom Server nicht ueberschrieben. */
@@ -1525,6 +1540,11 @@ export function mergeServerChats<T extends SyncChatLike>(
       }
       if (zeit > (lokalTreffer.updatedAt || 0)) lokalTreffer.updatedAt = zeit;
       if (key && lokalTreffer.serverKey !== key) lokalTreffer.serverKey = key;
+      // Marken (angeheftet/Stern/Archiv) gelten geraeteuebergreifend: der Server ist
+      // die Wahrheit, lokal wird nur gespiegelt.
+      if (typeof roh.pinned === "boolean") lokalTreffer.pinned = roh.pinned;
+      if (typeof roh.starred === "boolean") lokalTreffer.starred = roh.starred;
+      if (typeof roh.archived === "boolean") lokalTreffer.archived = roh.archived;
       continue;
     }
     if (lokalTreffer) continue; // lokal schon vorhanden (kein zweiter Eintrag)
@@ -1539,11 +1559,17 @@ export function mergeServerChats<T extends SyncChatLike>(
       preview: saubereVorschau(roh.preview),
       source: roh.source === "whatsapp" ? "whatsapp" : roh.source === "terminal" ? "terminal" : "app",
       readOnly: roh.source === "whatsapp" || roh.source === "terminal",
+      ...(roh.pinned === true ? { pinned: true } : {}),
+      ...(roh.starred === true ? { starred: true } : {}),
+      ...(roh.archived === true ? { archived: true } : {}),
     });
   }
 
   remote.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-  return { chats, remote, stats };
+  // Archivierte Chats verschwinden aus der Hauptliste (der Server filtert sie dort
+  // schon heraus; lokal bekannte Chats tragen die Marke erst nach dem Sync).
+  const sichtbar = chats.filter((c) => !c.archived);
+  return { chats: sichtbar, remote, stats };
 }
 
 // ---------------------------------------------------------------------------
