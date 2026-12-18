@@ -75,9 +75,14 @@ function req(method, path) {
  * @param {{ascMax:number, committed:number}} x
  * @returns {number}
  */
-export function nextFrom({ ascMax, committed }) {
+export function nextFrom({ ascMax, committed, floor = 0 }) {
   const base = Number.isFinite(ascMax) && ascMax > 0 ? ascMax + 1 : 1;
-  return Math.max(base, Number.isFinite(committed) ? committed : 1);
+  const mitte = Math.max(base, Number.isFinite(committed) ? committed : 1);
+  // floor = github.run_number: garantiert eindeutig, auch wenn zwei Laeufe kurz
+  // nacheinander starten und ASC den frisch hochgeladenen Build noch nicht listet
+  // (18.12.2026: Lauf 231 und 232 rechneten beide 176, der zweite Upload scheiterte
+  // an "bundle version must be higher than '176'").
+  return Number.isFinite(floor) && floor > mitte ? floor : mitte;
 }
 
 async function main() {
@@ -133,7 +138,9 @@ async function main() {
     }
 
     const ascMax = maxima.length ? Math.max(...maxima.map((m) => m.max)) : 0;
-    const next = nextFrom({ ascMax, committed });
+    // GitHub setzt GITHUB_RUN_NUMBER in jedem Step — Floor ohne Workflow-Aenderung.
+    const floor = parseInt(process.env.BUILD_NUMBER_FLOOR || process.env.GITHUB_RUN_NUMBER || "0", 10) || 0;
+    const next = nextFrom({ ascMax, committed, floor });
     for (const m of maxima) console.error(`ASC ${m.quelle}: ${m.n} Builds, max ${m.max}`);
     console.error(`ASC max ${ascMax || "-"}, committet ${committed} → nächste ${next}`);
     console.log(next);
