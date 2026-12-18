@@ -257,8 +257,9 @@ export function ModelSheet({
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <Pressable style={styles.sheetBackdrop} onPress={onClose} accessibilityRole="button" accessibilityLabel="Modell-Menü schließen">
-        {/* View statt Pressable: der Rahmen darf dem ScrollView keine Taps/Pans stehlen. */}
-        <View style={styles.attachSheet}>
+        {/* Innerer Pressable schluckt Taps auf die Blattflaeche, damit nur der Backdrop
+            schliesst; Scrollen/Pans gehen trotzdem an den ScrollView (wie im '…'-Menue). */}
+        <Pressable style={styles.attachSheet} onPress={() => {}} accessibilityElementsHidden>
           <View style={styles.attachSheetHandle} />
           <Text style={styles.attachSheetTitle}>Modell auswählen · {gesamt}</Text>
           <TextInput
@@ -303,7 +304,7 @@ export function ModelSheet({
               ))}
             </ScrollView>
           )}
-        </View>
+        </Pressable>
       </Pressable>
     </Modal>
   );
