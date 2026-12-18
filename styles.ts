@@ -433,6 +433,9 @@ export const styles = StyleSheet.create({
   toolChipText: { fontSize: 11, color: colors.muted },
   // Modell-Menü
   modelMenuContent: { paddingBottom: 6 },
+  // Suchfeld im Modell-Sheet (33 Modelle, zwei Gruppen)
+  modelSearch: { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9, fontSize: 15, color: colors.text, marginBottom: 8 },
+  modelEmpty: { fontSize: 14, color: colors.muted, paddingVertical: 18, textAlign: "center" },
   modelGroupTitle: { fontSize: 11, fontWeight: "700", letterSpacing: 0.6, color: colors.muted, textTransform: "uppercase", marginTop: 10, marginBottom: 2, paddingHorizontal: 6 },
   modelMenuItem: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 13, paddingHorizontal: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
   modelMenuItemActive: { backgroundColor: colors.accentSoft, borderRadius: 10, paddingHorizontal: 10 },

@@ -101,3 +101,8 @@ export const SCHEDULE_PRESETS: { id: CronPreset | "custom"; label: string }[] = 
   { id: "monthly", label: "Monatlich" },
   { id: "custom", label: "Eigene Cron" },
 ];
+
+/** Letzte gute /api/models-Antwort (Liste + Standard-Slug) fuer den Offline-/401-Fall.
+ *  Ohne Cache fiel die App auf die 5 statischen Modelle zurueck — die Ollama-Gruppe
+ *  war dann komplett weg (Befund 18.12.2026). */
+export const MODEL_CACHE_KEY = "pi-models-cache-v1";

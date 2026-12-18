@@ -3,7 +3,7 @@
 // Reihenfolge und die Hoehenklammer — inklusive kaputter Server-Antworten.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { modelSections, modelSheetMaxHeight, MODEL_GROUP_TITLES } from "../lib.ts";
+import { modelSections, modelSheetMaxHeight, filterModelSections, MODEL_GROUP_TITLES } from "../lib.ts";
 
 const eintrag = (key: string, group?: string, deactivated?: boolean) => ({
   key,
@@ -105,4 +105,33 @@ test("leere und fehlende group landen im selben Abschnitt ohne Ueberschrift", ()
 test("Ueberschriften sind ueber modelSections beobachtbar (keine Konstanten-Pruefung)", () => {
   const s = modelSections([eintrag("a", "kitty"), eintrag("b", "ollama")]);
   assert.deepEqual(s.map((x) => x.title), [MODEL_GROUP_TITLES.kitty, MODEL_GROUP_TITLES.ollama]);
+});
+
+// --- Suchfeld (18.12.2026): 33 Modelle, Ollama-Block lag unter dem sichtbaren Rand ---
+test("filterModelSections: leerer Begriff laesst alles stehen", () => {
+  const s = modelSections([...kitty, ...ollama]);
+  assert.equal(filterModelSections(s, "").length, 2);
+  assert.equal(filterModelSections(s, "   ")[0].items.length, kitty.length);
+});
+
+test("filterModelSections: sucht in Label UND Slug, case-insensitive", () => {
+  const s = modelSections([...kitty, ...ollama]);
+  // Slug-Treffer: "dsv41f1214" (Label in der App ist "DEEPSEEK 4.1 FLASH 1214")
+  const treffer = filterModelSections(s, "DSV41F");
+  assert.deepEqual(treffer.map((x) => x.title), [MODEL_GROUP_TITLES.ollama]);
+  assert.ok(treffer.every((x) => x.items.length > 0));
+  // Label-Treffer (Testlabels sind key.toUpperCase(), hier GLM54)
+  assert.deepEqual(filterModelSections(s, "glm54")[0].items.map((i) => i.key), ["glm54"]);
+  // Nur die Kitty-Gruppe, wenn der Slug dort liegt
+  assert.deepEqual(filterModelSections(s, "qwen4").map((x) => x.title), [MODEL_GROUP_TITLES.kitty]);
+});
+
+test("filterModelSections: leeres Ergebnis und kaputte Eingaben crashen nicht", () => {
+  const s = modelSections([...kitty, ...ollama]);
+  assert.deepEqual(filterModelSections(s, "gibtesnicht"), []);
+  assert.deepEqual(filterModelSections([], "x"), []);
+  assert.deepEqual(filterModelSections(s, null as unknown as string), s);
+  assert.deepEqual(filterModelSections(s, undefined as unknown as string), s);
+  const kaputt = [{ title: "Kitty", items: undefined as unknown as { key: string; label: string }[] }];
+  assert.deepEqual(filterModelSections(kaputt, "pro"), []);
 });

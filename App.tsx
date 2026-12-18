@@ -49,7 +49,7 @@ import { installGlobalErrorHandlers } from "./crashHandler";
 // Sprint S8: Typen, Konstanten, reine Helfer und eigenstaendige Anzeige-Bausteine
 // liegen in eigenen Modulen (unveraendert uebernommen, nur verschoben).
 import type { Activity, Msg, ChatSource, Chat, Folder, Connector, ConnectedPlatform, SkillMeta, AgentMeta, WorkflowMeta, TurnState, Task, Schedule } from "./lib/appTypes";
-import { TOKEN_KEY, CHATS_KEY, FOLDERS_KEY, CWD_KEY, STREAM_STATE_KEY, ENDLOS_POLL_MAX, TURN_TOOL_LINES_KEY, CHAT_FILTER_KEY, CHATS_ENC_KEY, REMOTE_CHATS_KEY, FOLDERS_ENC_KEY, STREAM_TIMEOUT_MS, STREAM_STALL_MS, RESUME_POLL_MS, MAX_REPLY_CHARS, MAX_BUFFER_CHARS, MAX_THINKING_CHARS, MAX_FOLDER_NAME_CHARS, MAX_FOLDER_DESC_CHARS, StreamInterrupted, BackgroundDetached, StaleFailureDetached, CHAT_MODEL_OPTIONS } from "./lib/appConst";
+import { TOKEN_KEY, CHATS_KEY, FOLDERS_KEY, CWD_KEY, STREAM_STATE_KEY, ENDLOS_POLL_MAX, TURN_TOOL_LINES_KEY, CHAT_FILTER_KEY, CHATS_ENC_KEY, REMOTE_CHATS_KEY, FOLDERS_ENC_KEY, STREAM_TIMEOUT_MS, STREAM_STALL_MS, RESUME_POLL_MS, MAX_REPLY_CHARS, MAX_BUFFER_CHARS, MAX_THINKING_CHARS, MAX_FOLDER_NAME_CHARS, MAX_FOLDER_DESC_CHARS, MODEL_CACHE_KEY, StreamInterrupted, BackgroundDetached, StaleFailureDetached, CHAT_MODEL_OPTIONS } from "./lib/appConst";
 import { detectBase, resolveImageList, resolveAttachments, isEmptyAi, secureGetWithRetry, fmtTokens, fmtUsd } from "./lib/appHelpers";
 // Sprint S8 Runde 3: Chat-Menue, Umbenennen und Ordner-Dialoge als eigene Komponenten
 // (ui/ChatModals.tsx) — der Zustand bleibt hier, dort ist nur die Verdrahtung.
@@ -229,6 +229,8 @@ export default function App() {
   // einen App-/Server-Neustart ueberlebt; hier nur die Anzeige.
   const [autoMode, setAutoMode] = useState(false);
   const [dynamicModels, setDynamicModels] = useState<ModelOption[]>([]);
+  // Vom Server gemeldetes Standardmodell (fuer die STANDARD-Markierung im Sheet).
+  const [serverDefaultModel, setServerDefaultModel] = useState("");
   // Chat umbenennen
   const [renameChatId, setRenameChatId] = useState<string | null>(null);
   const [renameInput, setRenameInput] = useState("");
@@ -1019,6 +1021,12 @@ export default function App() {
   // angefragt wurde (Chats/Sessions liefern sonst 401 und bleiben leer).
   useEffect(() => {
     if (!tokenReady || !apiToken) return;
+    // Modelle ebenfalls nachziehen: im Startfenster kann /api/models 401 geliefert
+    // haben, dann blieb die Liste den ganzen App-Lauf ueber auf den 5 statischen
+    // Modellen stehen (keine Ollama-Gruppe) — Befund 18.12.2026.
+    void loadModels();
+    void loadMeta();
+    void loadConnectorsList();
     void refreshUsage(activeChatId ?? null);
     void hydrateRemoteChats();
     void syncServerChats();
@@ -1877,21 +1885,38 @@ export default function App() {
       .catch(() => warnWriteFailure(FOLDERS_ENC_KEY));
   }
 
-  // Dynamische Modell-Liste vom Server laden (neue Goeran-Modelle ohne Rebuild).
+  // Dynamische Modell-Liste vom Server laden (neue Modelle ohne Rebuild).
+  // 18.12.2026: Die Liste kommt in ZWEI Gruppen (Kitty / Ollama Cloud). Schlaegt der
+  // Aufruf fehl (401 im Startfenster, offline), fiel die App still auf die 5 statischen
+  // Modelle zurueck — dann fehlte die komplette Ollama-Gruppe. Deshalb: letzten guten
+  // Stand cachen und als Fallback nutzen.
   async function loadModels() {
+    const basis = serverUrl.replace(/\/+$/, "");
     try {
-      const res = await fetch(`${serverUrl.replace(/\/+$/, "")}/api/models`, { headers: authHeaders() });
-      if (!res.ok) return;
+      const res = await fetch(`${basis}/api/models`, { headers: authHeaders() });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      if (Array.isArray(data.models) && data.models.length) {
-        setDynamicModels(data.models.map((m: any) => ({ key: String(m.key || ""), label: String(m.label || m.key || "").toUpperCase(), ...(m.deactivated === true ? { deactivated: true } : {}), ...(m.group ? { group: String(m.group) } : {}) })));
-        // Server-Standardmodell übernehmen (aktuell "flash") — damit App und
-        // WhatsApp-Brücke immer dasselbe Default-Modell zeigen.
-        const dflt = String(data.default || "");
-        if (dflt && data.models.some((m: any) => String(m.key || "") === dflt)) setChatModel(dflt);
-      }
+      if (!Array.isArray(data.models) || !data.models.length) throw new Error("leere Modell-Liste");
+      const liste: ModelOption[] = (data.models as any[]).map((m: any) => ({ key: String(m.key || ""), label: String(m.label || m.key || "").toUpperCase(), ...(m.deactivated === true ? { deactivated: true } : {}), ...(m.group ? { group: String(m.group) } : {}) }));
+      setDynamicModels(liste);
+      // Server-Standardmodell uebernehmen (aktuell dsv41f1214 = DeepSeek 4.1 Flash:1214)
+      // — damit App und WhatsApp-Bruecke dasselbe Default-Modell zeigen.
+      const dflt = String(data.default || "");
+      if (dflt && liste.some((m) => m.key === dflt)) { setChatModel(dflt); setServerDefaultModel(dflt); }
+      void AsyncStorage.setItem(MODEL_CACHE_KEY, JSON.stringify({ models: liste, default: dflt, ts: Date.now() })).catch(() => {});
     } catch {
-      // offline → statische CHAT_MODEL_OPTIONS verwenden
+      // Fallback: letzter guter Server-Stand (enthaelt die Ollama-Gruppe)
+      try {
+        const roh = await AsyncStorage.getItem(MODEL_CACHE_KEY);
+        const cache = roh ? JSON.parse(roh) : null;
+        if (cache && Array.isArray(cache.models) && cache.models.length) {
+          setDynamicModels(cache.models);
+          const dflt = String(cache.default || "");
+          if (dflt && cache.models.some((m: any) => String(m.key || "") === dflt)) { setChatModel(dflt); setServerDefaultModel(dflt); }
+        }
+      } catch {
+        // Cache unlesbar → statische CHAT_MODEL_OPTIONS
+      }
     }
   }
 
@@ -5295,7 +5320,7 @@ export default function App() {
         onHandoff={() => { void handoffToNewChat(); }}
         onDeleteChat={() => { if (activeChatId) deleteChat(activeChatId); }}
         modelVisible={modelMenuOpen} onCloseModel={() => setModelMenuOpen(false)}
-        modelSections={modelSectionsForSheet()} activeModel={activeModel}
+        modelSections={modelSectionsForSheet()} activeModel={activeModel} modelDefault={serverDefaultModel}
         onPickModel={(key) => setActiveModel(key)} modelMaxHeight={modelSheetMaxH}
       />
 
