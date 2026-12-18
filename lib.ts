@@ -160,7 +160,10 @@ export function codeFenceSpans(text: string): CodeFenceSpan[] {
  * Code-Blocks nicht als Formel gilt; restore() setzt sie zurück.
  */
 export function maskFencedBlocks(text: string): { masked: string; restore: (s: string) => string } {
-  const s = String(text ?? "");
+  // NUL aus dem Fremdtext entfernen: der Platzhalter benutzt \u0000FENCE<n>\u0000, ein
+  // Text mit genau dieser Zeichenfolge koennte sonst beim restore() Inhalt ersetzen
+  // oder verschlucken (Spoofing in der eigenen Blase).
+  const s = String(text ?? "").replace(/\u0000/g, "");
   const fences: string[] = [];
   let masked = "";
   let pos = 0;

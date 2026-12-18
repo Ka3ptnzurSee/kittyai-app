@@ -4785,12 +4785,19 @@ export default function App() {
       // Doppelklick-Sperre: busyChatIds wird erst NACH dem Schnitt gesetzt, deckt den
       // await auf die Server-Session (bis 10 s) also nicht ab → eigene Sperre.
       if (schnittBusyRef.current.has(chat.id)) return;
+      // Vor dem Schnitt pruefen (nicht danach): ein Turn, der waehrend des await beginnt,
+      // wuerde den Verlauf sonst serverseitig kuerzen und die Blase lokal leer lassen.
+      if (busyRef.current.has(chat.id)) return;
       schnittBusyRef.current.add(chat.id);
       try {
         // Gezaehlt wird in der Server-Session, sobald es eine gibt: der lokale Verlauf
         // kann gekuerzt/verdichtet sein, eine zu kleine Zahl wuerde zu viel loeschen.
         const lokalVollstaendig = !chat.serverKey && !chat.bodyCompacted && chat.messages.length < MAX_LOKALE_NACHRICHTEN;
-        let keepUserTurns = chat.messages.slice(0, idx).filter((m) => m.role === "user").length;
+        // Gezaehlt wird bis VOR die Frage: der Retry streamt den Fragetext erneut, die
+        // Frage muss also auch serverseitig weg (gleiche Regel wie keepUserTurnsBefore,
+        // das die user-Nachrichten strikt vor der Nachricht zaehlt).
+        const posFrage = chat.messages.findIndex((m) => m.id === userMsg.id);
+        let keepUserTurns = posFrage < 0 ? 0 : chat.messages.slice(0, posFrage).filter((m) => m.role === "user").length;
         if (!lokalVollstaendig) {
           const vomServer = await serverKeepUserTurns(chat.id, userMsg);
           if (vomServer === null) {
@@ -4818,11 +4825,13 @@ export default function App() {
             antwort = { art: "ok" };
           }
         } catch (e) {
+          // Timeout/Abbruch ist NICHT dasselbe wie "Server hat abgelehnt": der Schnitt kann
+          // serverseitig schon passiert sein. Deshalb keine falsche Behauptung, sondern
+          // neutral melden und lokal nichts anfassen (naechster Reload gleicht ab).
           antwort = { art: "fehler", grund: e instanceof Error ? e.message : "Netz" };
         }
         if (antwort.art === "fehler") {
-          // Server hat NICHT gekuerzt → lokal ebenfalls nichts anfassen.
-          Alert.alert("Neu generieren nicht möglich", `Der Server hat den Verlauf nicht gekürzt (${antwort.grund}).`);
+          Alert.alert("Neu generieren nicht möglich", `Der Schnitt wurde nicht bestätigt (${String(antwort.grund).slice(0, 200)}) — bitte den Chat neu laden.`);
           return;
         }
         // Lokal ab der KI-Antwort abschneiden: die Blase bleibt (gleiche id) und wird
@@ -4871,8 +4880,10 @@ export default function App() {
         isLast={isLast}
         isBusy={isThisChatBusy}
         onReply={setReplyingTo}
-        onRetry={retryMessage}
-        onRegenerate={retryMessage}
+        // retryMessage ist async (Server-Schnitt vor dem Stream): Rejection hier
+        // abfangen, damit kein unbehandelter Fehler bis zur Fehler-Grenze hochsteigt.
+        onRetry={(m) => { void retryMessage(m).catch(() => {}); }}
+        onRegenerate={(m) => { void retryMessage(m).catch(() => {}); }}
         // Bearbeiten nur bei eigenen, schreibbaren Chats anbieten (sonst waere der
         // Knopf sichtbar, wuerde aber still nichts tun — Review MEDIUM).
         onEdit={activeChat?.readOnly || activeChat?.remote ? undefined : editUserMessage}

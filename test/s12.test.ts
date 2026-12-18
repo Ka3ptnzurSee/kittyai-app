@@ -7,7 +7,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { connectorToolNames } from "../lib.ts";
+import { connectorToolNames, keepUserTurnsBefore } from "../lib.ts";
 
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
 
@@ -57,14 +57,24 @@ test("S12: retryMessage kuerzt den Server-Verlauf vor dem Neustreamen", () => {
   // Nur wenn die Antwort NICHT die letzte Nachricht ist.
   assert.match(app, /const istLetzte = idx === chat\.messages\.length - 1;/);
   assert.match(app, /if \(!istLetzte\) \{/);
-  // keepUserTurns = user-Nachrichten VOR der zugehoerigen Frage (die Frage schickt der Stream neu).
-  assert.match(app, /let keepUserTurns = chat\.messages\.slice\(0, idx\)\.filter\(\(m\) => m\.role === "user"\)\.length;/);
+  // keepUserTurns = user-Nachrichten VOR der zugehoerigen Frage (die Frage schickt der
+  // Stream neu). Gezaehlt wird bis VOR die Frage — nicht bis zur KI-Antwort, sonst
+  // liegt die Zahl um eins zu hoch und die Frage bleibt zusaetzlich in der Session.
+  assert.match(app, /const posFrage = chat\.messages\.findIndex\(\(m\) => m\.id === userMsg\.id\);/);
+  assert.match(app, /chat\.messages\.slice\(0, posFrage\)\.filter\(\(m\) => m\.role === "user"\)\.length/);
+  // Nur im retryMessage-Block pruefen: editUserMessage zaehlt bewusst bis zur
+  // bearbeiteten USER-Nachricht (dort ist idx der Index der Frage, nicht der Antwort).
+  const retryBlock = app.slice(app.indexOf("async function retryMessage"), app.indexOf("// Selbst-Diagnose (bis S11)"));
+  assert.ok(retryBlock.length > 500, "retryMessage-Block nicht gefunden");
+  assert.equal(/slice\(0, idx\)\.filter\(\(m\) => m\.role === "user"\)/.test(retryBlock), false, "Zaehlung darf nicht bis zur KI-Antwort laufen (off-by-one)");
   // In der Server-Session gezaehlt, wenn der lokale Verlauf unvollstaendig sein kann.
   assert.match(app, /const vomServer = await serverKeepUserTurns\(chat\.id, userMsg\);/);
   // POST mit Timeout, 404 = keine Session, 409/andere = Alert und NICHTS schneiden.
   assert.match(app, /\/api\/chat\/truncate`[\s\S]{0,400}method: "POST"/);
   assert.match(app, /if \(r\.status === 404\) \{\s*\n\s*antwort = \{ art: "ohne-session" \};/);
-  assert.match(app, /Alert\.alert\("Neu generieren nicht möglich", `Der Server hat den Verlauf nicht gekürzt/);
+  // Timeout/Abbruch darf NICHT als "Server hat nicht gekuerzt" behauptet werden
+  // (der Schnitt kann serverseitig schon passiert sein) — neutral melden.
+  assert.match(app, /Alert\.alert\("Neu generieren nicht möglich", `Der Schnitt wurde nicht bestätigt/);
   // Lokal erst NACH dem Server-Schnitt: Blase (gleiche id) leeren, alles danach faellt weg.
   assert.match(app, /messages: \[\.\.\.c\.messages\.slice\(0, pos\), leer\]/);
   // Fremde/gesperrte Verlaeufe werden nicht neu geschrieben.
@@ -133,4 +143,25 @@ test("S12: Plugins-Blatt zeigt die Namen, sonst weiter nur die Anzahl", () => {
   for (const s of ["toolChips", "toolChip", "toolChipText"]) {
     assert.match(styles, new RegExp(`${s}: \\{`), `${s} fehlt in styles.ts`);
   }
+});
+
+// ── 2b) Zaehlregel: App und Server muessen dieselbe Zahl sehen ─────────────
+test("S12: keepUserTurns zaehlt bis VOR die Frage (kein Off-by-one)", () => {
+  // Verlauf: u1, a1, u2, a2 — "Neu generieren" auf a1, zugehoerige Frage ist u1.
+  const messages = [
+    { id: "u1", role: "user", text: "Frage 1" },
+    { id: "a1", role: "assistant", text: "Antwort 1" },
+    { id: "u2", role: "user", text: "Frage 2" },
+    { id: "a2", role: "assistant", text: "Antwort 2" },
+  ];
+  // Server-Regel (lib.ts, wird im Server-Zweig benutzt):
+  assert.equal(keepUserTurnsBefore(messages, "u1", "Frage 1"), 0);
+  // App-Regel (lokaler Zweig): user-Nachrichten strikt vor der Frage → identisch.
+  const posFrage = messages.findIndex((m) => m.id === "u1");
+  assert.equal(messages.slice(0, posFrage).filter((m) => m.role === "user").length, 0);
+  // Die frueher benutzte (falsche) Variante bis zur KI-Antwort ergaebe 1 — die Frage
+  // bliebe dann serverseitig stehen und der Stream haengte sie ein zweites Mal an.
+  const falsch = messages.slice(0, messages.findIndex((m) => m.id === "a1")).filter((m) => m.role === "user").length;
+  assert.equal(falsch, 1);
+  assert.notEqual(falsch, keepUserTurnsBefore(messages, "u1", "Frage 1"));
 });

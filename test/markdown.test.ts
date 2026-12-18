@@ -105,6 +105,12 @@ test("Fence-Randfaelle: leer, nur Markierung, zwei Bloecke + offener Rest", () =
   for (const boese of ["```".repeat(50), "$".repeat(100), "```\u0000FENCE0\u0000```"]) {
     assert.doesNotThrow(() => maskFencedBlocks(boese));
   }
+  // NUL im Fremdtext darf den Platzhalter nicht nachbauen (sonst ersetzt/löscht
+  // restore() Inhalt der Blase): wird vorher entfernt.
+  const spoof = "Text \u0000FENCE0\u0000 Ende";
+  const m = maskFencedBlocks(spoof);
+  assert.equal(m.masked.includes("\u0000FENCE0\u0000"), false);
+  assert.equal(m.restore(m.masked), "Text FENCE0 Ende");
   // String(null/undefined) wie im Aufrufer: keine Ausnahme.
   assert.equal(maskFencedBlocks(undefined as unknown as string).masked, "");
 });
