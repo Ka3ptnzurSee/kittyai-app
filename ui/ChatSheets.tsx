@@ -1,11 +1,12 @@
 // Bottom-Sheets der App-Shell (Sprint S8: unverändert aus App.tsx ausgelagert).
 // Reine Darstellung — der Zustand bleibt in App.tsx und kommt als Props herein.
-import { Modal, ScrollView, Text, View, useWindowDimensions } from "react-native";
+import { useState } from "react";
+import { Modal, ScrollView, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { Ionicons } from "../icons";
 import { Pressable } from "../components";
 import { colors } from "../theme";
 import { styles } from "../styles";
-import { modelSheetMaxHeight, type ModelOption } from "../lib";
+import { filterModelSections, modelSheetMaxHeight, type ModelOption } from "../lib";
 import type { Chat } from "../lib/appTypes";
 
 /**
@@ -238,6 +239,7 @@ export function ModelSheet({
   activeModel,
   onPick,
   maxHeight,
+  defaultModel,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -245,34 +247,63 @@ export function ModelSheet({
   activeModel: string;
   onPick: (key: string) => void;
   maxHeight: number;
+  defaultModel?: string;
 }) {
+  // 18.12.2026: 33 Modelle in zwei Gruppen — ohne Suchfeld lag der Ollama-Block
+  // komplett unter dem sichtbaren Rand ("Ollama-Modelle nicht sichtbar").
+  const [suche, setSuche] = useState("");
+  const gesamt = sections.reduce((n, s) => n + s.items.length, 0);
+  const gezeigt = filterModelSections(sections, suche);
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <Pressable style={styles.sheetBackdrop} onPress={onClose} accessibilityRole="button" accessibilityLabel="Modell-Menü schließen">
-        <Pressable style={styles.attachSheet} onPress={() => {}} accessibilityElementsHidden>
+        {/* View statt Pressable: der Rahmen darf dem ScrollView keine Taps/Pans stehlen. */}
+        <View style={styles.attachSheet}>
           <View style={styles.attachSheetHandle} />
-          <Text style={styles.attachSheetTitle}>Modell auswählen</Text>
-          <ScrollView style={{ maxHeight }} showsVerticalScrollIndicator contentContainerStyle={styles.modelMenuContent}>
-            {sections.map((sec) => (
-              <View key={sec.title || "alle"}>
-                {sec.title ? <Text style={styles.modelGroupTitle}>{sec.title}</Text> : null}
-                {sec.items.map((o) => (
-                  <Pressable
-                    key={o.key}
-                    disabled={!!o.deactivated}
-                    onPress={() => { onPick(o.key); onClose(); }}
-                    style={[styles.modelMenuItem, activeModel === o.key && styles.modelMenuItemActive]}
-                    accessibilityRole="button" accessibilityLabel={`Modell ${o.label}`} accessibilityState={{ selected: activeModel === o.key }}>
-                    <Text style={[styles.modelMenuItemText, activeModel === o.key && styles.modelMenuItemTextActive, o.deactivated && styles.modelMenuItemTextDeactivated]}>
-                      {o.label}{o.deactivated ? "  ·  INAKTIV" : ""}
-                    </Text>
-                    {activeModel === o.key ? <Ionicons name="checkmark" size={18} color={colors.accent} /> : o.deactivated ? <Ionicons name="close-circle-outline" size={16} color={colors.muted} /> : null}
-                  </Pressable>
-                ))}
-              </View>
-            ))}
-          </ScrollView>
-        </Pressable>
+          <Text style={styles.attachSheetTitle}>Modell auswählen · {gesamt}</Text>
+          <TextInput
+            value={suche}
+            onChangeText={setSuche}
+            placeholder="Modell suchen (z. B. deepseek, glm)"
+            placeholderTextColor={colors.muted}
+            style={styles.modelSearch}
+            autoCorrect={false}
+            autoCapitalize="none"
+            returnKeyType="search"
+            accessibilityLabel="Modelle filtern"
+          />
+          {gezeigt.length === 0 ? (
+            <Text style={styles.modelEmpty}>Kein Modell passt zu „{suche.trim()}“</Text>
+          ) : (
+            <ScrollView
+              style={{ maxHeight }}
+              showsVerticalScrollIndicator
+              contentContainerStyle={styles.modelMenuContent}
+              keyboardShouldPersistTaps="handled"
+            >
+              {gezeigt.map((sec) => (
+                <View key={sec.title || "alle"}>
+                  {sec.title ? <Text style={styles.modelGroupTitle}>{sec.title} · {sec.items.length}</Text> : null}
+                  {sec.items.map((o) => (
+                    <Pressable
+                      key={o.key}
+                      disabled={!!o.deactivated}
+                      onPress={() => { onPick(o.key); onClose(); }}
+                      style={[styles.modelMenuItem, activeModel === o.key && styles.modelMenuItemActive]}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Modell ${o.label}${defaultModel === o.key ? " (Standard)" : ""}`}
+                      accessibilityState={{ selected: activeModel === o.key }}>
+                      <Text style={[styles.modelMenuItemText, activeModel === o.key && styles.modelMenuItemTextActive, o.deactivated && styles.modelMenuItemTextDeactivated]}>
+                        {o.label}{o.deactivated ? "  ·  INAKTIV" : defaultModel === o.key ? "  ·  STANDARD" : ""}
+                      </Text>
+                      {activeModel === o.key ? <Ionicons name="checkmark" size={18} color={colors.accent} /> : o.deactivated ? <Ionicons name="close-circle-outline" size={16} color={colors.muted} /> : null}
+                    </Pressable>
+                  ))}
+                </View>
+              ))}
+            </ScrollView>
+          )}
+        </View>
       </Pressable>
     </Modal>
   );

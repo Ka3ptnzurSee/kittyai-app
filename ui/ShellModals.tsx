@@ -57,6 +57,8 @@ export type ShellModalsProps = {
   activeModel: string;
   onPickModel: (key: string) => void;
   modelMaxHeight: number;
+  /** Standardmodell des Servers (Slug) — wird im Sheet als STANDARD markiert. */
+  modelDefault?: string;
 };
 
 /** Einstellungen, "…"-Menue und Modellwahl — die drei Sheets der Kopfzeile. */
@@ -94,6 +96,7 @@ export function ShellModals({
   activeModel,
   onPickModel,
   modelMaxHeight,
+  modelDefault,
 }: ShellModalsProps) {
   return (
     <>
@@ -138,6 +141,7 @@ export function ShellModals({
         activeModel={activeModel}
         onPick={onPickModel}
         maxHeight={modelMaxHeight}
+        defaultModel={modelDefault}
       />
     </>
   );

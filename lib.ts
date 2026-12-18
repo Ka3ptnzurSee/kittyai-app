@@ -1366,6 +1366,24 @@ export function modelSections(options: ModelOption[]): { title: string; items: M
 }
 
 /**
+ * Modell-Gruppen nach Suchbegriff filtern (leer = alles).
+ * Reine Funktion: 33 Modelle in einer Liste sind ohne Filter praktisch nicht
+ * bedienbar — der Ollama-Block lag unter dem sichtbaren Rand (18.12.2026).
+ * Sucht in Label UND Slug, case-insensitive.
+ */
+export function filterModelSections(
+  sections: { title: string; items: ModelOption[] }[],
+  query: string,
+): { title: string; items: ModelOption[] }[] {
+  const q = String(query || "").trim().toLowerCase();
+  if (!q) return sections;
+  const trifft = (o: ModelOption) => `${o?.label || ""} ${o?.key || ""}`.toLowerCase().includes(q);
+  return sections
+    .map((s) => ({ title: s.title, items: (Array.isArray(s.items) ? s.items : []).filter(trifft) }))
+    .filter((s) => s.items.length > 0);
+}
+
+/**
  * Scroll-Hoehe des Modell-Sheets: 62 % der Fensterhoehe, geklemmt auf 240–560 pt.
  * 240 = mindestens waehlbarer Ausschnitt, 560 = Sheet soll nie den ganzen Chat
  * verdecken. Ungueltige Hoehen (0/NaN) fallen auf 240 statt auf 0 (unsichtbar).
