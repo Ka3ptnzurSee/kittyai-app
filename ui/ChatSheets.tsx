@@ -1,11 +1,11 @@
 // Bottom-Sheets der App-Shell (Sprint S8: unverändert aus App.tsx ausgelagert).
 // Reine Darstellung — der Zustand bleibt in App.tsx und kommt als Props herein.
-import { Modal, ScrollView, Text, View } from "react-native";
+import { Modal, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import { Ionicons } from "../icons";
 import { Pressable } from "../components";
 import { colors } from "../theme";
 import { styles } from "../styles";
-import type { ModelOption } from "../lib";
+import { modelSheetMaxHeight, type ModelOption } from "../lib";
 import type { Chat } from "../lib/appTypes";
 
 /**
@@ -138,86 +138,92 @@ export function MoreSheet({
   onHandoff: () => void;
   onDeleteChat: () => void;
 }) {
+  // S12: mit Antwortlaenge (3 Zeilen) + Gedaechtnis sind es bis zu 13 Zeilen — auf
+  // kleinen Geraeten passt das Blatt sonst nicht mehr auf den Schirm. Gleiche
+  // Hoehenregel wie die Modellwahl (lib.ts modelSheetMaxHeight), also scrollbar.
+  const { height } = useWindowDimensions();
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <Pressable style={styles.sheetBackdrop} onPress={onClose} accessibilityRole="button" accessibilityLabel="Mehr-Optionen schließen">
         <Pressable style={styles.moreSheet} onPress={() => {}}>
           <View style={styles.attachSheetHandle} />
-          {chatAktiv ? (
-            <Pressable style={styles.moreRow} onPress={() => { onClose(); onHandoff(); }} accessibilityRole="button" accessibilityLabel="Neuen Chat mit Kontext aus diesem Chat starten">
-              <Ionicons name="git-branch-outline" size={18} color={colors.text} />
-              <Text style={styles.moreRowText}>Neuer Chat mit diesem Kontext</Text>
+          <ScrollView style={{ maxHeight: modelSheetMaxHeight(height) }} showsVerticalScrollIndicator>
+            {chatAktiv ? (
+              <Pressable style={styles.moreRow} onPress={() => { onClose(); onHandoff(); }} accessibilityRole="button" accessibilityLabel="Neuen Chat mit Kontext aus diesem Chat starten">
+                <Ionicons name="git-branch-outline" size={18} color={colors.text} />
+                <Text style={styles.moreRowText}>Neuer Chat mit diesem Kontext</Text>
+              </Pressable>
+            ) : null}
+            {chatAktiv ? (
+              <Pressable style={styles.moreRow} onPress={() => { onClose(); onDeleteChat(); }} accessibilityRole="button" accessibilityLabel="Chat löschen">
+                <Ionicons name="trash-outline" size={18} color={colors.danger} />
+                <Text style={[styles.moreRowText, styles.moreRowDanger]}>Chat löschen</Text>
+              </Pressable>
+            ) : null}
+            <Pressable style={styles.moreRow} onPress={() => { onToggleSpeak(); onClose(); }} accessibilityRole="button" accessibilityLabel={speak ? "Antworten vorlesen: an" : "Antworten vorlesen: aus"}>
+              <Ionicons name={speak ? "volume-high-outline" : "volume-low-outline"} size={18} color={colors.text} />
+              <Text style={styles.moreRowText}>Antworten vorlesen: {speak ? "an" : "aus"}</Text>
             </Pressable>
-          ) : null}
-          {chatAktiv ? (
-            <Pressable style={styles.moreRow} onPress={() => { onClose(); onDeleteChat(); }} accessibilityRole="button" accessibilityLabel="Chat löschen">
-              <Ionicons name="trash-outline" size={18} color={colors.danger} />
-              <Text style={[styles.moreRowText, styles.moreRowDanger]}>Chat löschen</Text>
+            {chatAktiv ? (
+              <Pressable style={styles.moreRow} onPress={() => { onClose(); onToggleAutoMode(); }} accessibilityRole="button" accessibilityLabel={autoMode ? "Auto-Modus ausschalten" : "Auto-Modus einschalten"} accessibilityState={{ checked: autoMode }}>
+                <Ionicons name={autoMode ? "radio-button-on" : "radio-button-off"} size={18} color={autoMode ? colors.accent : colors.muted} />
+                <Text style={styles.moreRowText}>Auto-Modus: {autoMode ? "an" : "aus"}</Text>
+              </Pressable>
+            ) : null}
+            <Pressable style={styles.moreRow} onPress={() => { onClose(); onOpenSettings(); }} accessibilityRole="button" accessibilityLabel="Einstellungen öffnen">
+              <Ionicons name="settings-outline" size={18} color={colors.text} />
+              <Text style={styles.moreRowText}>Einstellungen</Text>
             </Pressable>
-          ) : null}
-          <Pressable style={styles.moreRow} onPress={() => { onToggleSpeak(); onClose(); }} accessibilityRole="button" accessibilityLabel={speak ? "Antworten vorlesen: an" : "Antworten vorlesen: aus"}>
-            <Ionicons name={speak ? "volume-high-outline" : "volume-low-outline"} size={18} color={colors.text} />
-            <Text style={styles.moreRowText}>Antworten vorlesen: {speak ? "an" : "aus"}</Text>
-          </Pressable>
-          {chatAktiv ? (
-            <Pressable style={styles.moreRow} onPress={() => { onClose(); onToggleAutoMode(); }} accessibilityRole="button" accessibilityLabel={autoMode ? "Auto-Modus ausschalten" : "Auto-Modus einschalten"} accessibilityState={{ checked: autoMode }}>
-              <Ionicons name={autoMode ? "radio-button-on" : "radio-button-off"} size={18} color={autoMode ? colors.accent : colors.muted} />
-              <Text style={styles.moreRowText}>Auto-Modus: {autoMode ? "an" : "aus"}</Text>
-            </Pressable>
-          ) : null}
-          <Pressable style={styles.moreRow} onPress={() => { onClose(); onOpenSettings(); }} accessibilityRole="button" accessibilityLabel="Einstellungen öffnen">
-            <Ionicons name="settings-outline" size={18} color={colors.text} />
-            <Text style={styles.moreRowText}>Einstellungen</Text>
-          </Pressable>
-          {/* Denkstufe (Sprint v04-rest): low/high/max aus uiSettings.thinkingEffort.
-              PATCH /api/settings { thinkingEffort }; wirkt sofort im Chip-Sheet. */}
-          {efforts.map(([stufe, text]) => (
+            {/* Denkstufe (Sprint v04-rest): low/high/max aus uiSettings.thinkingEffort.
+                PATCH /api/settings { thinkingEffort }; wirkt sofort im Chip-Sheet. */}
+            {efforts.map(([stufe, text]) => (
+              <Pressable
+                key={stufe}
+                style={styles.moreRow}
+                onPress={() => { onClose(); onSetThinkingEffort(stufe); }}
+                accessibilityRole="button"
+                accessibilityLabel={`Denkstufe ${stufe} (${text})`}
+                accessibilityState={{ selected: thinkingEffort === stufe }}
+              >
+                <Ionicons name={thinkingEffort === stufe ? "radio-button-on" : "radio-button-off"} size={18} color={thinkingEffort === stufe ? colors.accent : colors.muted} />
+                <Text style={styles.moreRowText}>{`Denkstufe: ${stufe} (${text})`}</Text>
+              </Pressable>
+            ))}
+            {/* Antwortlaenge (S12): kurz/Standard/ausfuehrlich aus uiSettings.answerStyle.
+                PATCH /api/settings { answerStyle }; wirkt ab dem naechsten Turn im Prompt. */}
+            {answerStyles.map(([stil, text]) => (
+              <Pressable
+                key={stil}
+                style={styles.moreRow}
+                onPress={() => { onClose(); onSetAnswerStyle(stil); }}
+                accessibilityRole="button"
+                accessibilityLabel={`Antwortlänge ${text}`}
+                accessibilityState={{ selected: answerStyle === stil }}
+              >
+                <Ionicons name={answerStyle === stil ? "radio-button-on" : "radio-button-off"} size={18} color={answerStyle === stil ? colors.accent : colors.muted} />
+                <Text style={styles.moreRowText}>{`Antwortlänge: ${text}`}</Text>
+              </Pressable>
+            ))}
+            {/* Gedaechtnis an/aus (S12): PATCH /api/settings { memoryEnabled }. */}
             <Pressable
-              key={stufe}
               style={styles.moreRow}
-              onPress={() => { onClose(); onSetThinkingEffort(stufe); }}
+              onPress={() => { onClose(); onToggleMemory(); }}
               accessibilityRole="button"
-              accessibilityLabel={`Denkstufe ${stufe} (${text})`}
-              accessibilityState={{ selected: thinkingEffort === stufe }}
+              accessibilityLabel={memoryEnabled ? "Gedächtnis ausschalten" : "Gedächtnis einschalten"}
+              accessibilityState={{ checked: memoryEnabled }}
             >
-              <Ionicons name={thinkingEffort === stufe ? "radio-button-on" : "radio-button-off"} size={18} color={thinkingEffort === stufe ? colors.accent : colors.muted} />
-              <Text style={styles.moreRowText}>{`Denkstufe: ${stufe} (${text})`}</Text>
+              <Ionicons name={memoryEnabled ? "radio-button-on" : "radio-button-off"} size={18} color={memoryEnabled ? colors.accent : colors.muted} />
+              <Text style={styles.moreRowText}>Gedächtnis: {memoryEnabled ? "an" : "aus"}</Text>
             </Pressable>
-          ))}
-          {/* Antwortlaenge (S12): kurz/Standard/ausfuehrlich aus uiSettings.answerStyle.
-              PATCH /api/settings { answerStyle }; wirkt ab dem naechsten Turn im Prompt. */}
-          {answerStyles.map(([stil, text]) => (
-            <Pressable
-              key={stil}
-              style={styles.moreRow}
-              onPress={() => { onClose(); onSetAnswerStyle(stil); }}
-              accessibilityRole="button"
-              accessibilityLabel={`Antwortlänge ${text}`}
-              accessibilityState={{ selected: answerStyle === stil }}
-            >
-              <Ionicons name={answerStyle === stil ? "radio-button-on" : "radio-button-off"} size={18} color={answerStyle === stil ? colors.accent : colors.muted} />
-              <Text style={styles.moreRowText}>{`Antwortlänge: ${text}`}</Text>
+            <Pressable style={styles.moreRow} onPress={() => { onClose(); onRefreshUsage(); }} accessibilityRole="button" accessibilityLabel="Verbrauch aktualisieren">
+              <Ionicons name="refresh-outline" size={18} color={colors.text} />
+              <Text style={styles.moreRowText}>Verbrauch aktualisieren</Text>
             </Pressable>
-          ))}
-          {/* Gedaechtnis an/aus (S12): PATCH /api/settings { memoryEnabled }. */}
-          <Pressable
-            style={styles.moreRow}
-            onPress={() => { onClose(); onToggleMemory(); }}
-            accessibilityRole="button"
-            accessibilityLabel={memoryEnabled ? "Gedächtnis ausschalten" : "Gedächtnis einschalten"}
-            accessibilityState={{ checked: memoryEnabled }}
-          >
-            <Ionicons name={memoryEnabled ? "radio-button-on" : "radio-button-off"} size={18} color={memoryEnabled ? colors.accent : colors.muted} />
-            <Text style={styles.moreRowText}>Gedächtnis: {memoryEnabled ? "an" : "aus"}</Text>
-          </Pressable>
-          <Pressable style={styles.moreRow} onPress={() => { onClose(); onRefreshUsage(); }} accessibilityRole="button" accessibilityLabel="Verbrauch aktualisieren">
-            <Ionicons name="refresh-outline" size={18} color={colors.text} />
-            <Text style={styles.moreRowText}>Verbrauch aktualisieren</Text>
-          </Pressable>
-          {/* Die frueheren Kopfzeilen-Zeilen (Guthaben/Verbrauch) stehen jetzt hier. */}
-          <Text style={styles.moreInfo} numberOfLines={2}>
-            {verbrauchsZeile}
-          </Text>
+            {/* Die frueheren Kopfzeilen-Zeilen (Guthaben/Verbrauch) stehen jetzt hier. */}
+            <Text style={styles.moreInfo} numberOfLines={2}>
+              {verbrauchsZeile}
+            </Text>
+            </ScrollView>
         </Pressable>
       </Pressable>
     </Modal>
