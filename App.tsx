@@ -4635,10 +4635,11 @@ export default function App() {
   // Auszug. Dann waere der gezaehlte Wert zu klein und der Server wuerde zu viel
   // loeschen -> bei unvollstaendigem Verlauf wird in der Server-Session gezaehlt.
   const MAX_LOKALE_NACHRICHTEN = 300;
-  // Laeuft fuer diesen Chat schon ein Bearbeiten-Schnitt? Der await auf die
-  // Server-Session dauert bis zu 10 s — ohne Sperre feuern zwei schnelle
-  // Bearbeitungen zwei POST /api/chat/truncate (Review MEDIUM Runde 3).
-  const editBusyRef = useRef<Set<string>>(new Set());
+  // Laeuft fuer diesen Chat schon ein Schnitt? Der await auf die Server-Session
+  // dauert bis zu 10 s — ohne Sperre feuern zwei schnelle Bearbeitungen bzw.
+  // zwei Klicks auf "Neu generieren" zwei POST /api/chat/truncate (Review MEDIUM
+  // Runde 3, S12). Gilt fuer BEIDE Schnitt-Wege (Bearbeiten und Neu generieren).
+  const schnittBusyRef = useRef<Set<string>>(new Set());
   async function serverKeepUserTurns(chatId: string, userMsg: Msg): Promise<number | null> {
     const base = serverUrl.replace(/\/+$/, "");
     let res: Response;
@@ -4680,8 +4681,8 @@ export default function App() {
       setInput(userMsg.text || "");
       setReplyingTo(null);
     };
-    if (editBusyRef.current.has(chat.id)) return; // Schnitt laeuft schon
-    editBusyRef.current.add(chat.id);
+    if (schnittBusyRef.current.has(chat.id)) return; // Schnitt laeuft schon
+    schnittBusyRef.current.add(chat.id);
     // Gezaehlt wird in der Server-Session, sobald es eine gibt (serverKey): der
     // lokale Verlauf kann gekuerzt, verdichtet oder von einem anderen Client
     // veraltet sein — eine zu kleine Zahl wuerde zu viel loeschen (Review MEDIUM).
@@ -4692,11 +4693,11 @@ export default function App() {
       const vomServer = await serverKeepUserTurns(chat.id, userMsg);
       if (vomServer === -1) {
         lokalSchneiden(); // 404: keine Server-Session → wie bisher lokal
-        editBusyRef.current.delete(chat.id);
+        schnittBusyRef.current.delete(chat.id);
         return;
       }
       if (vomServer === null) {
-        editBusyRef.current.delete(chat.id);
+        schnittBusyRef.current.delete(chat.id);
         Alert.alert("Bearbeiten fehlgeschlagen", "Der Verlauf konnte auf dem Server nicht eindeutig zugeordnet werden — es wurde nichts gekürzt.");
         return;
       }
@@ -4730,7 +4731,7 @@ export default function App() {
       // Letzter Schritt kann setState auf einer gerade verlassenen Ansicht ausloesen:
       // Rejection schlucken, statt sie als unbehandelten Fehler zu melden.
       .catch(() => {})
-      .finally(() => { editBusyRef.current.delete(chat.id); });
+      .finally(() => { schnittBusyRef.current.delete(chat.id); });
   }
   // Bewertung (Gut/Schlecht) an den Server melden — best effort, Fehler stoeren nicht.
   function sendMessageFeedback(m: Msg, value: "up" | "down") {
@@ -4744,10 +4745,18 @@ export default function App() {
     }).catch(() => { /* Bewertung ist Komfort, kein Blocker */ });
   }
 
-  function retryMessage(aiMsg: Msg) {
+  // "Neu generieren" an JEDER Antwort (Sprint S12).
+  // Bisher wurde nur neu gestreamt — bei einer Antwort MITTEN im Verlauf blieb die
+  // Server-Session aber beim alten Verlauf stehen: die neue Antwort lief auf die
+  // verworfenen Schritte (und die Session bekam Frage + Antwort doppelt).
+  // Jetzt: ist die betroffene KI-Antwort NICHT die letzte Nachricht, wird zuerst der
+  // Server-Verlauf gekuerzt (POST /api/chat/truncate), erst danach lokal ab der
+  // KI-Antwort abgeschnitten und neu gestreamt. Die letzte Antwort laeuft wie bisher.
+  async function retryMessage(aiMsg: Msg) {
     const chat = chats.find((c) => c.id === activeChatId);
     if (!chat || busyChatIds.has(chat.id)) return;
     const idx = chat.messages.findIndex((m) => m.id === aiMsg.id);
+    if (idx < 0) return;
     const userMsg = [...chat.messages.slice(0, idx)].reverse().find((m) => m.role === "user");
     if (!userMsg) return;
     // Bild-Generierung: nicht als Chat-Turn wiederholen, sondern Bild neu erzeugen.
@@ -4765,6 +4774,82 @@ export default function App() {
     const fullText = userMsg.replyTo
       ? `[Antwort auf: "${userMsg.replyTo.text.replace(/\n+/g, " ").trim().slice(0, 200)}"]\n${text}`
       : text;
+    // Antwort mitten im Verlauf → erst Server kuerzen, dann lokal schneiden.
+    // (idx ist der Index der KI-Antwort: alles ab hier faellt weg, die Frage bleibt.)
+    const istLetzte = idx === chat.messages.length - 1;
+    if (!istLetzte) {
+      if (chat.readOnly || chat.remote) {
+        Alert.alert("Neu generieren nicht möglich", "Dieser Verlauf gehört einem anderen Gerät/einer anderen Quelle und wird nicht neu geschrieben.");
+        return;
+      }
+      // Doppelklick-Sperre: busyChatIds wird erst NACH dem Schnitt gesetzt, deckt den
+      // await auf die Server-Session (bis 10 s) also nicht ab → eigene Sperre.
+      if (schnittBusyRef.current.has(chat.id)) return;
+      // Vor dem Schnitt pruefen (nicht danach): ein Turn, der waehrend des await beginnt,
+      // wuerde den Verlauf sonst serverseitig kuerzen und die Blase lokal leer lassen.
+      if (busyRef.current.has(chat.id)) return;
+      schnittBusyRef.current.add(chat.id);
+      try {
+        // Gezaehlt wird in der Server-Session, sobald es eine gibt: der lokale Verlauf
+        // kann gekuerzt/verdichtet sein, eine zu kleine Zahl wuerde zu viel loeschen.
+        const lokalVollstaendig = !chat.serverKey && !chat.bodyCompacted && chat.messages.length < MAX_LOKALE_NACHRICHTEN;
+        // Gezaehlt wird bis VOR die Frage: der Retry streamt den Fragetext erneut, die
+        // Frage muss also auch serverseitig weg (gleiche Regel wie keepUserTurnsBefore,
+        // das die user-Nachrichten strikt vor der Nachricht zaehlt).
+        const posFrage = chat.messages.findIndex((m) => m.id === userMsg.id);
+        // Nicht zuordenbar → NICHTS schneiden (0 wuerde die Session komplett leeren).
+        if (posFrage < 0) return;
+        let keepUserTurns = chat.messages.slice(0, posFrage).filter((m) => m.role === "user").length;
+        if (!lokalVollstaendig) {
+          const vomServer = await serverKeepUserTurns(chat.id, userMsg);
+          if (vomServer === null) {
+            Alert.alert("Neu generieren nicht möglich", "Der Verlauf konnte auf dem Server nicht eindeutig zugeordnet werden — es wurde nichts gekürzt.");
+            return;
+          }
+          // -1 = 404: keine Server-Session → lokal weiter (nichts zu kuerzen).
+          if (vomServer > -1) keepUserTurns = vomServer;
+        }
+        const base = serverUrl.replace(/\/+$/, "");
+        let antwort: { art: "ok" | "ohne-session" } | { art: "fehler"; grund: string };
+        try {
+          const r = await fetch(`${base}/api/chat/truncate`, {
+            method: "POST",
+            headers: { ...authHeaders(), "Content-Type": "application/json" },
+            body: JSON.stringify({ chatId: chat.id, keepUserTurns }),
+            signal: AbortSignal.timeout(10000),
+          });
+          if (r.status === 404) {
+            antwort = { art: "ohne-session" };
+          } else if (!r.ok) {
+            const d = (await r.json().catch(() => null)) as { error?: string } | null;
+            antwort = { art: "fehler", grund: d?.error || `HTTP ${r.status}` };
+          } else {
+            antwort = { art: "ok" };
+          }
+        } catch (e) {
+          // Timeout/Abbruch ist NICHT dasselbe wie "Server hat abgelehnt": der Schnitt kann
+          // serverseitig schon passiert sein. Deshalb keine falsche Behauptung, sondern
+          // neutral melden und lokal nichts anfassen (naechster Reload gleicht ab).
+          antwort = { art: "fehler", grund: e instanceof Error ? e.message : "Netz" };
+        }
+        if (antwort.art === "fehler") {
+          Alert.alert("Neu generieren nicht möglich", `Der Schnitt wurde nicht bestätigt (${String(antwort.grund).slice(0, 200)}) — bitte den Chat neu laden.`);
+          return;
+        }
+        // Lokal ab der KI-Antwort abschneiden: die Blase bleibt (gleiche id) und wird
+        // geleert, damit der neue Stream hineinlaeuft.
+        const aktuell = chatsRef.current.find((c) => c.id === chat.id);
+        const pos = aktuell ? aktuell.messages.findIndex((m) => m.id === aiMsg.id) : -1;
+        if (!aktuell || pos < 0) return; // Nachricht weg/ersetzt → nichts anfassen
+        const leer = { ...aktuell.messages[pos], text: "", activity: [], images: undefined, dil: undefined, permissions: undefined, error: undefined };
+        setChats((cs) => cs.map((c) => (c.id === chat.id ? { ...c, messages: [...c.messages.slice(0, pos), leer] } : c)));
+      } finally {
+        schnittBusyRef.current.delete(chat.id);
+      }
+      // In der Zwischenzeit kann ein Turn gestartet sein (zweites Geraet, Send): dann
+      // NICHT streamen, sonst laufen zwei Turn-Streams in denselben Chat.
+      if (busyRef.current.has(chat.id)) return;
+    }
     patchMsg(chat.id, aiMsg.id, (m) => ({ ...m, text: "", activity: [], images: undefined, dil: undefined, permissions: undefined, error: undefined }));
     markBusy(chat.id, true);
     setChatThinking(chat.id, "");
@@ -4782,38 +4867,10 @@ export default function App() {
     });
   }
 
-  // Selbst-Diagnose: eine Blase, die die Höhengrenze reißt, wird EINMAL an den
-  // Server gemeldet (Log: /opt/kitty/logs/app-diag.log). Damit ist ohne Screenshot
-  // nachweisbar, WELCHE Nachricht den weißen Riesenblock erzeugt.
-  const diagSentRef = useRef<Set<string>>(new Set());
-  function reportTooBig(m: Msg, height: number) {
-    const chatId = activeChatId || "";
-    const key = `${chatId}:${m.id}`;
-    if (diagSentRef.current.has(key)) return;
-    diagSentRef.current.add(key);
-    const text = m.text || "";
-    const payload = {
-      chatId,
-      msgId: m.id,
-      role: m.role,
-      height: Math.round(height),
-      textLen: text.length,
-      lineCount: text.split("\n").length,
-      maxToken: Math.max(0, ...text.split(/\s+/).map((w) => w.length)),
-      activity: (m.activity || []).length,
-      permissions: (m.permissions || []).length,
-      dil: Array.isArray(m.dil) ? m.dil.length : 0,
-      images: (m.images || []).length,
-      head: text.slice(0, 160),
-    };
-    fetch(`${serverUrl.replace(/\/+$/, "")}/api/diag`, {
-      method: "POST",
-      headers: authHeaders(),
-      body: JSON.stringify(payload),
-    }).catch(() => {
-      // Diagnose darf die UI nie stören
-    });
-  }
+  // Selbst-Diagnose (bis S11): eine eingeklappte Riesen-Blase wurde einmalig als
+  // Messpunkt an POST /api/diag geschickt. Mit dem Einklappen (S12) entfaellt der
+  // Ausloeser: die Blase zeigt jetzt IMMER den Volltext, es gibt keine Kappung mehr
+  // zu diagnostizieren. /api/diag bleibt fuer die Perf-Messwerte (perf.ts) bestehen.
 
   function renderMessage({ item }: { item: Msg }) {
     const messages = activeChat?.messages || [];
@@ -4822,19 +4879,19 @@ export default function App() {
       <MessageBubble
         item={item}
         showActivity={uiSettings.showActivity}
-        chatId={activeChat?.id}
         isLast={isLast}
         isBusy={isThisChatBusy}
         onReply={setReplyingTo}
-        onRetry={retryMessage}
-        onRegenerate={retryMessage}
+        // retryMessage ist async (Server-Schnitt vor dem Stream): Rejection hier
+        // abfangen, damit kein unbehandelter Fehler bis zur Fehler-Grenze hochsteigt.
+        onRetry={(m) => { void retryMessage(m).catch(() => {}); }}
+        onRegenerate={(m) => { void retryMessage(m).catch(() => {}); }}
         // Bearbeiten nur bei eigenen, schreibbaren Chats anbieten (sonst waere der
         // Knopf sichtbar, wuerde aber still nichts tun — Review MEDIUM).
         onEdit={activeChat?.readOnly || activeChat?.remote ? undefined : editUserMessage}
         onFeedback={sendMessageFeedback}
         onBranch={() => { if (activeChat) void forkReadOnlyChat(activeChat); }}
         onDilAction={(t) => void send(t)}
-        onTooBig={reportTooBig}
         onPermission={(p, decision) => decidePermission(activeChat?.id || "", p.turnId, p.permissionId, decision)}
       />
     );
@@ -5227,6 +5284,12 @@ export default function App() {
         thinkingEffort={uiSettings.thinkingEffort}
         efforts={[["low", "kurz"], ["high", "normal"], ["max", "ausführlich"]] as const}
         onSetThinkingEffort={(stufe) => speichereEinstellung({ thinkingEffort: stufe })}
+        // S12: Antwortlaenge + Gedaechtnis direkt im "…"-Menue (PATCH /api/settings).
+        answerStyle={uiSettings.answerStyle}
+        answerStyles={[["short", "Kurz"], ["normal", "Standard"], ["detailed", "Ausführlich"]] as const}
+        onSetAnswerStyle={(stil) => speichereEinstellung({ answerStyle: stil })}
+        memoryEnabled={uiSettings.memoryEnabled}
+        onToggleMemory={() => speichereEinstellung({ memoryEnabled: !uiSettings.memoryEnabled })}
         onRefreshUsage={() => { void refreshUsage(activeChatId, true); }}
         verbrauchsZeile={verbrauchsZeile}
         onHandoff={() => { void handoffToNewChat(); }}

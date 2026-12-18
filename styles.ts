@@ -75,12 +75,10 @@ export const styles = StyleSheet.create({
   msgImage: { width: "100%", height: 260, borderRadius: 12, marginTop: 8, backgroundColor: "transparent" },
   imgFailedRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 6 },
   imgFailedText: { color: colors.muted, fontSize: 13, fontStyle: "italic" },
-  tooBigRow: { flexDirection: "row", alignItems: "flex-start", gap: 6, marginTop: 6, marginBottom: 8, maxWidth: "86%", paddingHorizontal: 4 },
   msgActions: { flexDirection: "row", alignItems: "center", gap: 16, marginTop: 2, marginBottom: 10, paddingHorizontal: 6 },
   msgActionsUser: { alignSelf: "flex-end" },
   msgActionBtn: { flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 3, paddingHorizontal: 2 },
   msgActionText: { color: colors.muted, fontSize: 12 },
-  tooBigText: { flex: 1, color: colors.accent, fontSize: 12, lineHeight: 16 },
   // S7: Typo wie ChatGPT (OAITokens): 15/22 in beiden Rollen.
   userText: { color: colors.text, fontSize: 15, lineHeight: 22, fontFamily: uiFontFamily },
   // ChatGPT-Kopfzeile: Titel zentriert, keine Unterzeile, Aktionen als runde Icons.
@@ -429,6 +427,10 @@ export const styles = StyleSheet.create({
   },
   loginBtnText: { fontSize: 12, fontWeight: "700", color: colors.accent },
   metaDot: { width: 9, height: 9, borderRadius: 5 },
+  // S12: Werkzeugnamen je Connector — gedrungene Chips unter der Statuszeile.
+  toolChips: { flexDirection: "row", flexWrap: "wrap", gap: 4, marginTop: 4 },
+  toolChip: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, backgroundColor: colors.surface2 },
+  toolChipText: { fontSize: 11, color: colors.muted },
   // Modell-Menü
   modelMenuContent: { paddingBottom: 6 },
   modelGroupTitle: { fontSize: 11, fontWeight: "700", letterSpacing: 0.6, color: colors.muted, textTransform: "uppercase", marginTop: 10, marginBottom: 2, paddingHorizontal: 6 },

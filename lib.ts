@@ -95,35 +95,11 @@ export function breakUnbreakable(s: string, max = 120): string {
 }
 
 // ── Layout-Schutz gegen „unendlich lange weiße Balken" ─────────────────────
-// Ein einzelner Message-Block, der höher rendert als ein paar Bildschirme, macht
-// die FlatList unscrollbar: er schiebt alles andere weg und zeigt nur noch leere
-// Fläche („keine Nachrichten mehr lesbar"). Deshalb wird JEDE Blase gemessen und
-// oberhalb der Grenze eingeklappt (aufklappbar) — egal WELCHE Daten sie aufblähen.
-export const MAX_BUBBLE_PT = 12_000; // Sicherheitsnetz (~250–400 Zeilen) — erst GANZ oben einklappen
-export const BUBBLE_PREVIEW_PT = 1200; // eingeklappte Höhe, wenn eine Blase wirklich zu groß ist
-/** Ab dieser Textlänge wird eine Antwort eingeklappt (12000 Z ≈ 250 Zeilen ≈ 3–4 Displays).
- *  Darunter wird IMMER vollständig gerendert — der frühere 6000-pt-Deckel hat normale
- *  lange Antworten (9000 Z) ohne echten Grund abgeschnitten. */
-export const MAX_INLINE_TEXT_CHARS = 12_000;
-/** Sichtbarer Hinweis am Ende einer eingeklappten Blase (kein kommentarloser Schnitt). */
-export const COLLAPSED_HINT = "… gekürzt – tippen für volle Antwort";
-
-/** Ist die gemessene Höhe so groß, dass sie den Chat unlesbar macht? */
-export function tooTall(height: number, limit = MAX_BUBBLE_PT): boolean {
-  const n = Number(height);
-  return Number.isFinite(n) && n > limit;
-}
-
-/**
- * Soll diese Blase eingeklappt werden?
- * Früher: nur Höhe > 6000 pt (>6000 Z) → eingeklappt auf 1200 pt mit `overflow:hidden`,
- * also ein harter Schnitt mitten im Text. Jetzt: erst oberhalb von `MAX_INLINE_TEXT_CHARS`
- * Zeichen (oder wenn ein Datenblock das Höhen-Sicherheitsnetz sprengt).
- */
-export function shouldCollapseBubble(text: string, height = 0): boolean {
-  if (String(text ?? "").length > MAX_INLINE_TEXT_CHARS) return true;
-  return tooTall(height);
-}
+// Früher wurde eine Blase ab 12 000 Zeichen / 12 000 pt gemessen und auf 1200 pt
+// eingeklappt („… gekürzt – tippen für volle Antwort"). Sprint S12 (18.12.2026) hat
+// das Einklappen KOMPLETT entfernt: eine Antwort steht immer vollständig da — auch
+// 16k, 30k oder 50k Zeichen mit samt Werkzeug- und DIL-Blöcken. Gegen die Riesenhöhe
+// wirkt nur noch normalizeBlankRuns() (hunderte Leerzeilen aus kaputten Tool-Ausgaben).
 
 /**
  * Langen Leerzeilen-Lauf zusammenfassen. Hunderte Leerzeilen (z. B. aus einer
@@ -143,6 +119,83 @@ export function normalizeBlankRuns(s: string, max = 6): string {
  */
 export function stripDilFences(text: string): string {
   return String(text ?? "").replace(/```dil\b[^\n]*\n?([\s\S]*?)```/g, "");
+}
+
+// ── Code-Fences für den Markdown-/Math-Parser ─────────────────────────────
+/** Ein Code-Block im Text: [start, end) in Zeichen des Originaltexts. */
+export type CodeFenceSpan = { start: number; end: number };
+
+/**
+ * Findet ALLE Code-Fences (```…``` und ~~~…~~~), auch den UNTERMINIERTEN am Ende.
+ *
+ * Ein unterminierter Fence (ungerade Anzahl Markierungen, typisch bei einer
+ * abgebrochenen Antwort) reicht bis zum Textende — genau so rendert markdown-it
+ * ihn (CommonMark: „fence unclosed → bis Dokumentende"). Ohne diesen Fall hat die
+ * App den Resttext zerlegt: die Markierung blieb unmaskiert, `$…$` darin wurde
+ * als Formel erkannt und der Code landete als Prosa / MathView auf dem Schirm
+ * (gemessen 18.12.2026: `` ```bash / echo $PWD `` → Stueck1 = 1 Fence, Stueck2 =
+ * 3 Absaetze).
+ */
+export function codeFenceSpans(text: string): CodeFenceSpan[] {
+  const s = String(text ?? "");
+  const spans: CodeFenceSpan[] = [];
+  // Geschlossene Fences: gleiche Markierung oeffnen und schliessen (``` oder ~~~).
+  const geschlossen = /(```|~~~)[\s\S]*?\1/g;
+  let m: RegExpExecArray | null;
+  let zuletzt = 0;
+  while ((m = geschlossen.exec(s)) !== null) {
+    spans.push({ start: m.index, end: m.index + m[0].length });
+    zuletzt = geschlossen.lastIndex;
+  }
+  // Rest nach dem letzten geschlossenen Fence: gibt es dort noch eine Markierung,
+  // ist sie offen und laeuft bis zum Textende.
+  const rest = s.slice(zuletzt);
+  const offen = rest.search(/```|~~~/);
+  if (offen >= 0) spans.push({ start: zuletzt + offen, end: s.length });
+  return spans;
+}
+
+/**
+ * Code-Fences durch Platzhalter ersetzen, damit `$…$`/`$$…$$` INNERHALB eines
+ * Code-Blocks nicht als Formel gilt; restore() setzt sie zurück.
+ */
+export function maskFencedBlocks(text: string): { masked: string; restore: (s: string) => string } {
+  // NUL aus dem Fremdtext entfernen: der Platzhalter benutzt \u0000FENCE<n>\u0000, ein
+  // Text mit genau dieser Zeichenfolge koennte sonst beim restore() Inhalt ersetzen
+  // oder verschlucken (Spoofing in der eigenen Blase).
+  const s = String(text ?? "").replace(/\u0000/g, "");
+  const fences: string[] = [];
+  let masked = "";
+  let pos = 0;
+  for (const sp of codeFenceSpans(s)) {
+    masked += s.slice(pos, sp.start) + `\u0000FENCE${fences.length}\u0000`;
+    fences.push(s.slice(sp.start, sp.end));
+    pos = sp.end;
+  }
+  masked += s.slice(pos);
+  const restore = (x: string) => x.replace(/\u0000FENCE(\d+)\u0000/g, (_m, idx) => fences[Number(idx)] ?? "");
+  return { masked, restore };
+}
+
+/**
+ * Tool-Namen eines Connectors (S12) aus der Server-Antwort ziehen.
+ * Der Server liefert sie optional als `toolNames`; fremder/kaputter Inhalt darf die
+ * Liste nicht sprengen → nur nicht-leere Strings, entdoppelt, hart auf `max` begrenzt.
+ */
+export function connectorToolNames(raw: unknown, max = 60): string[] {
+  if (!Array.isArray(raw)) return [];
+  const grenze = Math.max(1, Math.min(200, Math.floor(Number(max)) || 60));
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const name = item.trim().slice(0, 80);
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    out.push(name);
+    if (out.length >= grenze) break;
+  }
+  return out;
 }
 
 /**

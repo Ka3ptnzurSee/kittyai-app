@@ -43,7 +43,7 @@ import scss from "highlight.js/lib/languages/scss";
 import { aiFontFamily, colors, monoFontFamily } from "./theme";
 import { MathView } from "./MathView";
 import { splitMathSegments, escapeInlineMathMeta } from "./dilviz";
-import { breakLongLines, breakUnbreakable, absoluteImageUri, getImageBaseUrl, isGeneratedFileHref, fileExtOf } from "./lib";
+import { breakLongLines, breakUnbreakable, absoluteImageUri, getImageBaseUrl, isGeneratedFileHref, fileExtOf, maskFencedBlocks } from "./lib";
 import { useFontScale } from "./ui/UiPrefs";
 import { BildMitVollbild } from "./BildAnsicht";
 
@@ -647,16 +647,9 @@ function TableBlock({ kennung, rows, totalRows }: { kennung: string; rows: Token
 
 // --- Öffentliche Komponente ---
 
-/** Maskiert ```...```/~~~...~~~-Fences, damit `$$` in Code-Blöcken nicht als Math erkannt wird. */
-function maskFencedBlocks(text: string): { masked: string; restore: (s: string) => string } {
-  const fences: string[] = [];
-  const masked = text.replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/g, (m) => {
-    fences.push(m);
-    return `\u0000FENCE${fences.length - 1}\u0000`;
-  });
-  const restore = (s: string) => s.replace(/\u0000FENCE(\d+)\u0000/g, (_m, idx) => fences[Number(idx)] ?? "");
-  return { masked, restore };
-}
+// Code-Fences werden in lib.ts maskiert (maskFencedBlocks): geschlossene Fences UND
+// ein unterminierter Rest am Textende, damit `$…$` im Code nicht als Formel gilt und
+// der Rest nicht als Prosa zerlegt wird (S12, 18.12.2026).
 
 export function Markdown({ text }: { text: string }) {
   const schrift = useFontScale();
