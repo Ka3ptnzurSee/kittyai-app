@@ -4797,7 +4797,9 @@ export default function App() {
         // Frage muss also auch serverseitig weg (gleiche Regel wie keepUserTurnsBefore,
         // das die user-Nachrichten strikt vor der Nachricht zaehlt).
         const posFrage = chat.messages.findIndex((m) => m.id === userMsg.id);
-        let keepUserTurns = posFrage < 0 ? 0 : chat.messages.slice(0, posFrage).filter((m) => m.role === "user").length;
+        // Nicht zuordenbar → NICHTS schneiden (0 wuerde die Session komplett leeren).
+        if (posFrage < 0) return;
+        let keepUserTurns = chat.messages.slice(0, posFrage).filter((m) => m.role === "user").length;
         if (!lokalVollstaendig) {
           const vomServer = await serverKeepUserTurns(chat.id, userMsg);
           if (vomServer === null) {
